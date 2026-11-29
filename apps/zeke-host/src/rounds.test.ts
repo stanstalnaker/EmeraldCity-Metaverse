@@ -68,8 +68,8 @@ describe("Zeke's rounds", () => {
     }
     const p = agent.moves.at(-1)!.pos.local!;
     const d = Math.hypot(p.x - 100, p.z - 392);
-    expect(d).toBeGreaterThan(1.5);
-    expect(d).toBeLessThan(3.5);
+    expect(d).toBeGreaterThan(3);
+    expect(d).toBeLessThan(5);
     expect(r.whereIs("world:emerald-city")).toBe("with someone just now");
   });
 

@@ -141,6 +141,8 @@ export class People {
       case "roster":
         if (m.room !== this.room) return;
         {
+          // We're in the room now: send where we are, even standing still (a move sent before joining is dropped).
+          this.lastSent = { at: 0, x: NaN, y: NaN, z: NaN, h: NaN };
           const others = m.members.filter(({ actor }) => actor.hubId !== this.self?.hubId);
           for (const { actor, pos } of others) this.upsert(actor, pos);
           if (!this.announced.has(m.room)) this.o.log(others.length ? `${others.length} other ${others.length === 1 ? "person" : "people"} here.` : "Nobody else is here yet.", "system");
@@ -226,7 +228,9 @@ export class People {
     const now = performance.now();
     // Send our position (camera eye minus eye height = feet).
     const p = c.position, h = c.rotation.y;
-    const moved = Math.abs(p.x - this.lastSent.x) + Math.abs(p.y - this.lastSent.y) + Math.abs(p.z - this.lastSent.z) > 0.05
+    // NaN (nothing sent yet in this room) counts as moved: comparisons with NaN are always false.
+    const moved = Number.isNaN(this.lastSent.x)
+      || Math.abs(p.x - this.lastSent.x) + Math.abs(p.y - this.lastSent.y) + Math.abs(p.z - this.lastSent.z) > 0.05
       || Math.abs(h - this.lastSent.h) > 0.05;
     if (moved && now - this.lastSent.at > SEND_EVERY_MS && this.connected) {
       const pos: Position = { local: { x: +p.x.toFixed(2), y: +(p.y - 1.7).toFixed(2), z: +p.z.toFixed(2) }, heading: +h.toFixed(3) };

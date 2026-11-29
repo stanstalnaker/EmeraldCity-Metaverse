@@ -108,10 +108,10 @@ export class ZekeRounds {
     if (!s || !p) return;
     const d = Math.hypot(p[0] - s.at[0], p[1] - s.at[1]);
     if (d > 400) return;
-    // Stop 2.5 m short, facing them.
-    const k = d > 2.5 ? (d - 2.5) / d : 0;
+    // Stop 4 m short, facing them: close enough to talk, not in their face.
+    const k = d > 4 ? (d - 4) / d : 0;
     const to: XZ = [s.at[0] + (p[0] - s.at[0]) * k, s.at[1] + (p[1] - s.at[1]) * k];
-    s.walker = d > 3 ? new Walker(this.route(s, to), this.o.speed ?? 1.6) : null;
+    s.walker = d > 4.5 ? new Walker(this.route(s, to), this.o.speed ?? 1.6) : null;
     s.goal = { person: hubId };
     s.heading = Math.atan2(p[0] - s.at[0], p[1] - s.at[1]);
     s.waitUntil = this.now() + (this.o.attendS ?? 120) * 1000;
