@@ -27,6 +27,16 @@ export interface PersonHere {
   distance: number;
 }
 
+export interface MyAgent {
+  id: number;
+  name: string;
+  status: string;
+  tier: string | null;
+}
+
+/** Hub Culture's dashboard: add a sub profile of type bot in the AI group (Mandala agent). */
+export const AGENT_LAUNCH_URL = "https://hubculture.com/account/addsubprofile?type=bot&group=ai";
+
 /** The member API on the beta gate. */
 export class MemberApi {
   /**
@@ -59,6 +69,10 @@ export class MemberApi {
   friends(name?: string) {
     return this.call<{ count: number; items: Friend[] }>(`friends${name ? `?name=${encodeURIComponent(name)}` : ""}`);
   }
+  /** The member's Mandala agents (HubID bots and AI sub-profiles) and where to launch a new one. */
+  agents() {
+    return this.call<{ launchUrl: string; items: MyAgent[]; error: string | null }>("agents");
+  }
   sendVen(to: number, amount: number, message?: string) {
     return this.call<{ ok: boolean; message: string }>("ven/send", {
       method: "POST",
@@ -73,6 +87,7 @@ async function sample<T>(path: string, init: RequestInit): Promise<T> {
   await new Promise((r) => setTimeout(r, 150));
   if (path === "me") return { hubId: 1001, name: "Sample Member", picture: null, venBalance: 250 } as T;
   if (path.startsWith("friends")) return { count: 3, items: [{ id: 1002, name: "Ada Admin", picture: null }, { id: 1003, name: "Max Member", picture: null }, { id: 1004, name: "Tess Tester", picture: null }] } as T;
+  if (path === "agents") return { launchUrl: AGENT_LAUNCH_URL, items: [{ id: 9101, name: "Sample's Zeke", status: "active", tier: null }], error: null } as T;
   if (path === "ven/send") {
     const b = JSON.parse(String(init.body)) as { amount: number };
     return { ok: true, message: `Sample: ${b.amount} Ven would be sent (no gate in local development).` } as T;
@@ -98,7 +113,8 @@ export function setupServices(o: {
 }) {
   let me: Me | null = null;
   let friends: Friend[] = [];
-  let tab: "here" | "friends" = "here";
+  let tab: "here" | "friends" | "agents" = "here";
+  let agents: { launchUrl: string; items: MyAgent[]; error: string | null } | null = null;
   let sendTo: { id: number; name: string } | null = null;
   const open = new Set<Panel>();
 
@@ -166,6 +182,7 @@ export function setupServices(o: {
     tab = b.dataset.tab as typeof tab;
     renderPeople();
     if (tab === "friends" && !friends.length) void loadFriends();
+    if (tab === "agents" && !agents) void loadAgents();
   });
   let searchTimer = 0;
   $<HTMLInputElement>("people-search").addEventListener("input", (e) => {
@@ -185,6 +202,33 @@ export function setupServices(o: {
     }
   }
 
+  async function loadAgents() {
+    try {
+      agents = await o.api.agents();
+    } catch (err) {
+      // Signed out, or a member API without agents yet: still offer the launch.
+      agents = { launchUrl: AGENT_LAUNCH_URL, items: [], error: err instanceof Error ? err.message : String(err) };
+    }
+    if (tab === "agents") renderPeople();
+  }
+
+  /** Agents: those in this world now (Zeke first, to ask or go to), the member's own, and launching one. */
+  function agentRows(here: PersonHere[], q: string) {
+    const inWorld = here.filter((p) => p.kind === "agent" && (!q || p.name.toLowerCase().includes(q)));
+    const hereIds = new Set(here.map((p) => p.hubId));
+    const mine = (agents?.items ?? []).filter((a) => !q || a.name.toLowerCase().includes(q));
+    const launch = agents?.launchUrl ?? AGENT_LAUNCH_URL;
+    return `
+      <div class="kicker">In this world now</div>
+      ${inWorld.length ? inWorld.map((p) => personRow(p.hubId, p.name, "agent", `${Math.round(p.distance)} m away`, true)).join("") : `<p class="muted">No agents here right now.</p>`}
+      <div class="kicker">Your agents</div>
+      ${!agents ? `<p class="muted">Loading your agents…</p>` : mine.length
+        ? mine.map((a) => personRow(a.id, a.name, "agent", hereIds.has(a.id) ? "Here now" : a.status === "active" ? "Not in the city yet" : a.status, hereIds.has(a.id))).join("")
+        : `<p class="muted">${esc(agents.error ?? "You haven't launched an agent yet.")}</p>`}
+      <a class="btn primary wide" href="${esc(launch)}" target="_blank" rel="noopener">Launch an agent ↗</a>
+      <p class="muted small">Agents are HubID sub-profiles you own, run by Zeke. Launch one on Hub Culture, then come back here.</p>`;
+  }
+
   function renderPeople() {
     document.querySelectorAll<HTMLButtonElement>("#people-tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
     const q = $<HTMLInputElement>("people-search").value.trim().toLowerCase();
@@ -196,6 +240,8 @@ export function setupServices(o: {
       rows = list.length
         ? list.map((p) => personRow(p.hubId, p.name, p.kind, `${p.distance < 1000 ? Math.round(p.distance) + " m away" : (p.distance / 1000).toFixed(1) + " km away"}`, true)).join("")
         : `<p class="muted">${here.length ? "Nobody matches." : "Nobody else is in this world right now. Your friends are in the Friends tab."}</p>`;
+    } else if (tab === "agents") {
+      rows = agentRows(here, q);
     } else {
       rows = friends.length
         ? friends.map((f) => personRow(f.id, f.name, "human", hereIds.has(f.id) ? "Here now" : "", hereIds.has(f.id), f.picture)).join("")

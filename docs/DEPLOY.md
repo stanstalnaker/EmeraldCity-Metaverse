@@ -197,6 +197,23 @@ ZEKE_SYSTEM_TOKEN=<zeke-ai-server system token>
 Generate the secret with `openssl rand -hex 32`. zeke-host exits (and Zeke stays offline) if
 `ZEKE_API_URL` or `ZEKE_SYSTEM_TOKEN` is missing. Check: in the 3D city, "Ask Zeke" answers.
 
+**Zeke walking the worlds.** zeke-host joins `ZEKE_ROOMS` (default
+`map,world:emerald-city,world:davos,world:bermuda`) and in each world room walks his rounds
+(`apps/zeke-host/src/rounds.ts`: Arrival, Emerald Plaza, City Hall, the Nightclub; in Davos the
+Hub Culture pavilions along the real streets), greets people as they arrive, and walks over to
+anyone who says "Zeke" in chat or asks him from the Ask Zeke box. `ZEKE_WALK=0` keeps him still.
+The 3D client shows the real Zeke in place of its stand-in when his HubID (`VITE_ZEKE_HUBID`,
+default 39) is in the room. Run **one** zeke-host only: two would show two Zekes.
+
+### Agents tab and launching an agent
+
+The People panel has an Agents tab: agents in this world now, the member's own agents (Laravel
+`GET /city/api/agents`, from HubID `/mandala/custodian/agents`), and **Launch an agent**, which opens
+Hub Culture's add-sub-profile flow for an AI bot (`AGENT_LAUNCH_URL`, default
+`https://hubculture.com/account/addsubprofile?type=bot&group=ai`). HubID makes each new bot a
+Mandala agent in the member's custody. Bringing a member's agent into the city (agent-host running
+it with a custodian-issued sign-in key and Zeke as its brain) is the next step: see docs/AGENTS.md.
+
 ### People, Wallet and Profile on live
 
 The panels call the same three routes as the beta gate's member API, served by hubculture.city

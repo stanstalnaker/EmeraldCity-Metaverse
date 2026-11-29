@@ -1,6 +1,7 @@
 import { isAgent, type Actor, type AgentReplyBody, type AgentRequestBody, type Property } from "@emerald-city/core";
 import type { CityAgent } from "@emerald-city/agents";
 import { buildCityContext, type ZekeClient } from "@emerald-city/zeke-client";
+import type { ZekeRounds } from "./rounds";
 
 export interface ZekeHostOptions {
   /** CityAgent connected with Zeke's own HubID agent token. */
@@ -15,6 +16,10 @@ export interface ZekeHostOptions {
   /** Minimum gap between greetings to the same person in the same room. */
   greetEveryMs?: number;
   now?: () => number;
+  /** Zeke walking the world rooms (see rounds.ts); without it he stays put. */
+  rounds?: ZekeRounds;
+  /** World names by room, for greetings ("Welcome to Davos"). */
+  worldNames?: Record<string, string>;
 }
 
 /**
@@ -65,22 +70,33 @@ export function startZekeHost(o: ZekeHostOptions): { stop: () => void } {
   };
 
   agent.onRequest(async (from: Actor, body: AgentRequestBody): Promise<AgentReplyBody> => {
+    // Asked from the world (the Ask Zeke box): walk over to them while answering.
+    if (from.kind === "human" && body.room) o.rounds?.attend(body.room, from.hubId);
     const text = await askZeke(from, body.text, body.room, body.intent);
     return text ? { text } : { text: "I don't have an answer for that yet.", declined: true };
   });
 
   const onReady = () => o.rooms.forEach((r) => agent.join(r));
   const onJoined = async (room: string, who: Actor) => {
-    if (who.kind !== "human" || !room.startsWith("property:")) return;
+    if (who.kind !== "human") return;
+    const world = room.startsWith("world:");
+    if (!world && !room.startsWith("property:")) return;
     const key = `${room}|${who.hubId}`;
     if (now() - (greeted.get(key) ?? -Infinity) < greetEvery) return;
     greeted.set(key, now());
+    if (world) {
+      const where = o.rounds?.whereIs(room);
+      const name = o.worldNames?.[room] ?? "the city";
+      agent.say(room, `Welcome to ${name}, ${who.displayName}. I'm Zeke${where ? `, ${where}` : ""}. Say "Zeke" with your question, or click me.`);
+      return;
+    }
     const property = await propertyFor(room);
     agent.say(room, `Welcome${property ? ` to ${property.name}` : ""}, ${who.displayName}. I'm Zeke. Ask me anything about the city.`);
   };
   const onSaid = async (room: string, from: Actor | undefined, text: string) => {
     // Only people, and only when addressed, so agents can't loop Zeke through room chat.
     if (!from || from.kind !== "human" || !/\bzeke\b/i.test(text)) return;
+    o.rounds?.attend(room, from.hubId);
     try {
       const reply = await askZeke(from, text, room);
       if (reply) agent.say(room, reply);
@@ -89,9 +105,14 @@ export function startZekeHost(o: ZekeHostOptions): { stop: () => void } {
     }
   };
 
+  const onMoved = (room: string, hubId: number, pos: Parameters<ZekeRounds["saw"]>[2]) => o.rounds?.saw(room, hubId, pos);
+  const onLeft = (room: string, hubId: number) => o.rounds?.left(room, hubId);
+
   agent.on("ready", onReady);
   agent.on("joined", onJoined);
   agent.on("said", onSaid);
+  agent.on("moved", onMoved);
+  agent.on("left", onLeft);
   if (agent.identity) onReady();
 
   return {
@@ -99,6 +120,8 @@ export function startZekeHost(o: ZekeHostOptions): { stop: () => void } {
       agent.off("ready", onReady);
       agent.off("joined", onJoined);
       agent.off("said", onSaid);
+      agent.off("moved", onMoved);
+      agent.off("left", onLeft);
     },
   };
 }

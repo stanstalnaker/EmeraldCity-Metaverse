@@ -14,7 +14,8 @@ interface Member {
   actor: Actor;
   socket: WebSocket;
   rooms: Map<string, Position | undefined>;
-  lastMoveAt: number;
+  /** Last accepted move per room (an agent like Zeke walks several worlds at once). */
+  lastMoveAt: Map<string, number>;
   requestTimes: number[];
 }
 
@@ -73,6 +74,7 @@ export function startPresenceServer(opts: PresenceServerOptions): WebSocketServe
 
   const leave = (member: Member, room: string) => {
     if (!member.rooms.delete(room)) return;
+    member.lastMoveAt.delete(room);
     const set = rooms.get(room);
     set?.delete(member);
     if (set?.size === 0) rooms.delete(room);
@@ -98,7 +100,7 @@ export function startPresenceServer(opts: PresenceServerOptions): WebSocketServe
       return;
     }
 
-    const member: Member = { actor, socket, rooms: new Map(), lastMoveAt: 0, requestTimes: [] };
+    const member: Member = { actor, socket, rooms: new Map(), lastMoveAt: new Map(), requestTimes: [] };
     online.set(actor.hubId, member);
     send(socket, { t: "welcome", self: actor });
 
@@ -133,8 +135,8 @@ export function startPresenceServer(opts: PresenceServerOptions): WebSocketServe
         case "move": {
           if (!member.rooms.has(msg.room)) return;
           const now = Date.now();
-          if (now - member.lastMoveAt < moveIntervalMs) return;
-          member.lastMoveAt = now;
+          if (now - (member.lastMoveAt.get(msg.room) ?? 0) < moveIntervalMs) return;
+          member.lastMoveAt.set(msg.room, now);
           member.rooms.set(msg.room, msg.pos);
           return broadcast(msg.room, { t: "moved", room: msg.room, hubId: actor.hubId, pos: msg.pos }, member);
         }

@@ -3,11 +3,16 @@
  * relays in-world questions to the Zeke API.
  *
  *   ZEKE_HUBID_TOKEN=...  ZEKE_API_URL=...  ZEKE_SYSTEM_TOKEN=...  ZEKE_ROOMS=map,property:209
+ *
+ * In every world room he hosts (world:<slug>), Zeke walks his rounds (rounds.ts), greets people
+ * arriving and walks over to anyone who speaks to him. ZEKE_WALK=0 keeps him still.
  */
 import { CityAgent } from "@emerald-city/agents";
 import { hubIdFromEnv } from "@emerald-city/hubid-client";
 import { zekeFromEnv } from "@emerald-city/zeke-client";
+import { loadWorld, type WorldInfo } from "@emerald-city/agents/atlas";
 import { startZekeHost } from "./host";
+import { ZekeRounds } from "./rounds";
 
 const zeke = zekeFromEnv();
 if (!zeke) {
@@ -23,11 +28,28 @@ const agent = new CityAgent({
 });
 const hubid = hubIdFromEnv();
 
+const rooms = (process.env.ZEKE_ROOMS ?? "map,world:emerald-city,world:davos,world:bermuda").split(",").map((s) => s.trim()).filter(Boolean);
+const worlds = rooms
+  .filter((r) => r.startsWith("world:"))
+  .map((r) => loadWorld(r.slice(6)))
+  .filter((w): w is WorldInfo => !!w);
+const rounds = process.env.ZEKE_WALK === "0" ? undefined : new ZekeRounds({ agent, worlds });
+if (rounds) {
+  let last = Date.now();
+  setInterval(() => {
+    const t = Date.now();
+    rounds.tick(Math.min(2, (t - last) / 1000));
+    last = t;
+  }, 500);
+}
+
 startZekeHost({
   agent,
   zeke,
   getProperty: (id) => hubid.getProperty(id),
-  rooms: (process.env.ZEKE_ROOMS ?? "map").split(",").map((s) => s.trim()).filter(Boolean),
+  rooms,
+  rounds,
+  worldNames: Object.fromEntries(worlds.map((w) => [w.room, w.name])),
 });
 
 agent.on("ready", (self) => console.log(`Zeke online as HubID ${self.hubId}`));

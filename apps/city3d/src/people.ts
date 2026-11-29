@@ -3,6 +3,7 @@ import {
   DynamicTexture,
   Mesh,
   MeshBuilder,
+  Ray,
   Scalar,
   StandardMaterial,
   Texture,
@@ -61,6 +62,8 @@ export class People {
   private outage = false;
   /** Rooms whose "N people here" line was already shown. */
   private announced = new Set<string>();
+  /** Zeke's figure: a stand-in by the arrival point until the real Zeke (zeke-host) is in this world, then his. */
+  private host?: { root: TransformNode; live: boolean };
 
   constructor(private readonly o: PeopleOptions) {
     this.room = rooms.world(o.worldSlug);
@@ -156,7 +159,7 @@ export class People {
       case "moved": {
         const a = this.avatars.get(m.hubId);
         if (a && m.pos.local) {
-          a.target.set(m.pos.local.x, m.pos.local.y, m.pos.local.z);
+          a.target.set(m.pos.local.x, this.footing(a.actor, m.pos.local.x, m.pos.local.y, m.pos.local.z), m.pos.local.z);
           if (m.pos.heading !== undefined) a.heading = m.pos.heading;
         }
         break;
@@ -257,13 +260,19 @@ export class People {
 
   private upsert(actor: Actor, pos?: Position) {
     let a = this.avatars.get(actor.hubId);
+    if (!a && isZeke(actor) && this.host && !this.host.live) {
+      // The real Zeke is here: the figure by the arrival point becomes him and walks where he walks.
+      this.host.live = true;
+      a = { actor, root: this.host.root, target: this.host.root.position.clone(), heading: this.host.root.rotation.y };
+      this.avatars.set(actor.hubId, a);
+    }
     if (!a) {
       const root = makeAvatar(this.o.scene, actor);
       a = { actor, root, target: root.position.clone(), heading: 0 };
       this.avatars.set(actor.hubId, a);
     }
     if (pos?.local) {
-      a.target.set(pos.local.x, pos.local.y, pos.local.z);
+      a.target.set(pos.local.x, this.footing(actor, pos.local.x, pos.local.y, pos.local.z), pos.local.z);
       a.root.position.copyFrom(a.target);
       if (pos.heading !== undefined) a.heading = a.root.rotation.y = pos.heading;
     }
@@ -272,8 +281,25 @@ export class People {
   private remove(hubId: number) {
     const a = this.avatars.get(hubId);
     if (!a) return;
-    a.root.dispose(false, true);
     this.avatars.delete(hubId);
+    if (this.host && a.root === this.host.root) {
+      // Zeke left: his figure goes back to waiting by the arrival point.
+      this.host.live = false;
+      a.bubble?.mesh.dispose(false, true);
+      a.root.position.copyFrom(this.o.hostPosition);
+      return;
+    }
+    a.root.dispose(false, true);
+  }
+
+  /**
+   * Where an agent's feet go. Agents report a height from their world's map, which can be off by a
+   * step or a kerb in the old city models: stand them on the floor just below, if there is one close.
+   */
+  private footing(actor: Actor, x: number, y: number, z: number): number {
+    if (actor.kind !== "agent") return y;
+    const hit = this.o.scene.pickWithRay(new Ray(new Vector3(x, y + 3, z), new Vector3(0, -1, 0), 7), (m) => m.checkCollisions && m.isEnabled() && m.isVisible);
+    return hit?.pickedPoint ? hit.pickedPoint.y : y;
   }
 
   private showBubble(a: Avatar, text: string) {
@@ -311,7 +337,9 @@ export class People {
     });
     root.position.copyFrom(this.o.hostPosition);
     root.getChildMeshes().forEach((m) => (m.metadata = { zekeHost: true }));
+    this.host = { root, live: false };
     this.o.scene.onBeforeRenderObservable.add(() => {
+      if (this.host?.live) return; // the real Zeke faces the way he walks
       root.rotation.y = Math.atan2(this.o.camera.position.x - root.position.x, this.o.camera.position.z - root.position.z);
     });
   }
@@ -514,3 +542,8 @@ function textPlane(scene: Scene, text: string, bg: string, fg: string, width: nu
   plane.isPickable = false;
   return plane;
 }
+
+/** Zeke's own presence identity (zeke-host signs in with Zeke's HubID, 39 on live). */
+const ZEKE_HUBID = Number((import.meta.env.VITE_ZEKE_HUBID as string | undefined) ?? 39);
+// By HubID only: a member's agent that happens to be called "Zeke" must not take his figure.
+const isZeke = (a: Actor) => a.kind === "agent" && a.hubId === ZEKE_HUBID;

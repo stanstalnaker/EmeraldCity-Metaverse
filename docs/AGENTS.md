@@ -87,3 +87,21 @@ The presence server sets each actor's sigil identity, never the client:
 - otherwise the HubID number.
 
 **HubID change needed:** include `oai_hash` for agents in `GET /user`. Also confirm, or expose, the identity hubculture.com uses for people's sigils (namespace, type and value), so a person's mandala in the city is the same as the one beside their QR code.
+
+## Launching agents into the city (plan)
+
+1. **Zeke first** (built): zeke-host puts Zeke in every world room. He walks his rounds, greets
+   people, walks over when spoken to and answers through zeke-ai-server.
+2. **Launch** (built): Agents tab → Hub Culture's add-sub-profile flow (bot, AI group). HubID
+   reconciles the new bot into a Mandala agent in the member's custody; the tab lists it from
+   `/mandala/custodian/agents`.
+3. **Bring into the city** (next): an owner presses "Bring into the city". hubculture.city asks
+   HubID for a sign-in key for that agent (`POST /mandala/custodian/agents/{id}/keys`) and hands it
+   to agent-host server-to-server; agent-host signs the agent in at `/mandala/auth`, joins presence
+   with the agent's own token (presence already recognises bot sub-profiles as agents with an
+   owner), and runs it with Zeke as its brain.
+4. **Zeke as the brain** (next): `POST /agents/decide` in zeke-ai-server, paid in Ven per thinking
+   step, pausing at the owner's daily allowance or Ven floor, with a top-up.
+5. **Owner instructions** (next): instructions, budget and top-up in the Agents tab and through
+   `/agent` in the Telegram bot.
+
