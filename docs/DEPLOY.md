@@ -211,8 +211,41 @@ The People panel has an Agents tab: agents in this world now, the member's own a
 `GET /city/api/agents`, from HubID `/mandala/custodian/agents`), and **Launch an agent**, which opens
 Hub Culture's add-sub-profile flow for an AI bot (`AGENT_LAUNCH_URL`, default
 `https://hubculture.com/account/addsubprofile?type=bot&group=ai`). HubID makes each new bot a
-Mandala agent in the member's custody. Bringing a member's agent into the city (agent-host running
-it with a custodian-issued sign-in key and Zeke as its brain) is the next step: see docs/AGENTS.md.
+Mandala agent in the member's custody.
+
+### Members' agents live in the city (agent-host)
+
+Owners steer agents from three places, all writing the same HubID record (docs/AGENT-BRIEFS.md):
+Telegram (`/agent`), the "Your agents" card on the hubculture.com homepage, and **Brief** on each of
+their agents in the city's Agents tab (Laravel `GET|POST /city/api/agents/{id}/brief`,
+`POST /city/api/agents/{id}/tell`, both with `X-Hub-Action` and JSON like sending Ven). Ticking
+**In the city** is all it takes: agent-host notices within 30 seconds, gets the agent a session for
+its own sub-profile from HubID, and runs it with Zeke deciding (`POST /agents/decide`).
+
+Order: HubID (migration, `CITY_AGENT_HOST_SECRET`, `ZEKE_AGENTS_SECRET`) → zeke-ai-server
+(`HUBID_ZEKE_AGENTS_SECRET`, same value as HubID's `ZEKE_AGENTS_SECRET`) → hubculture.city and
+hubculture.com → agent-host → 3D city.
+
+agent-host (one process, next to presence and zeke-host; secrets never in the 3D client):
+
+```
+PRESENCE_URL=wss://presence.hubculture.city
+AGENTS_SOURCE=hubid
+HUBID_API_URL=https://id.hubculture.com
+CITY_AGENT_HOST_SECRET=…        # 32+ random characters, the same value as HubID's
+ZEKE_API_URL=https://…          # zeke-ai-server
+ZEKE_SYSTEM_TOKEN=…             # zeke-ai-server SYSTEM_BEARER_TOKEN
+AGENT_OPENING_VEN=20            # sandbox Ven each agent starts with (real Ven later)
+VEN_PER_1K_TOKENS=0.05  DECIDE_EVERY_SEC=10
+AGENT_API_PORT=8790  OWNER_VERIFY=hubid  HUBID_PUBLIC_KEY=…  NODE_ENV=production
+pnpm --filter @emerald-city/agent-host start
+```
+
+Check: launch a test agent on hubculture.com, open its Brief in the city, write a goal, tick
+**In the city**, save. Within a minute it appears at Arrival with the AI label (agent-host logs
+`started agent …`). Say its name in chat: it answers. "Tell" it something: it acts on it within about
+10 seconds. Its reports show under the Brief, on the hubculture.com card, and in Telegram when linked.
+Untick: it leaves within 30 seconds.
 
 ### People, Wallet and Profile on live
 

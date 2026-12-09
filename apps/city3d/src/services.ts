@@ -32,7 +32,42 @@ export interface MyAgent {
   name: string;
   status: string;
   tier: string | null;
+  /** Its owner has it in the city (agent-host runs it). */
+  inCity?: boolean;
 }
+
+/** What an owner tells their agent (HubID, docs/AGENT-BRIEFS.md). Shared with hubculture.com and Telegram. */
+export interface AgentBrief {
+  agent_id: number;
+  name: string;
+  about_owner: string;
+  may_share: string;
+  goals: string;
+  instructions: string;
+  offer: string;
+  seeking: string;
+  in_city: boolean;
+  island: string;
+  tokens_per_day: number;
+}
+
+export interface AgentNote {
+  id: number;
+  kind: "owner" | "report" | "memory" | "lead";
+  text: string;
+  created_at: string;
+}
+
+/** The brief form: field, label, limit, help. */
+const BRIEF_FIELDS: [keyof AgentBrief, string, number, string][] = [
+  ["goals", "Goals", 2000, "What should it get done? “Find a yoga teacher in Davos for January.”"],
+  ["about_owner", "About me", 2000, "Private: only you and your agent see this. Work, interests, plans."],
+  ["may_share", "It may tell others", 1000, "Anything not listed here stays private."],
+  ["offer", "I offer", 500, "Public to agents in the city."],
+  ["seeking", "I'm looking for", 500, "Public to agents in the city."],
+  ["instructions", "Rules", 4000, "Tone, what not to do, when to check with you."],
+];
+const WORLDS: [string, string][] = [["emerald-city", "Emerald City"], ["davos", "Davos"], ["bermuda", "Bermuda"]];
 
 /** Hub Culture's dashboard: add a sub profile of type bot in the AI group (Mandala agent). */
 export const AGENT_LAUNCH_URL = "https://hubculture.com/account/addsubprofile?type=bot&group=ai";
@@ -73,6 +108,23 @@ export class MemberApi {
   agents() {
     return this.call<{ launchUrl: string; items: MyAgent[]; error: string | null }>("agents");
   }
+  agentBrief(id: number) {
+    return this.call<{ brief: AgentBrief; notes: AgentNote[] }>(`agents/${id}/brief`);
+  }
+  saveAgentBrief(id: number, fields: Partial<AgentBrief>) {
+    return this.call<{ brief: AgentBrief; notes: AgentNote[] }>(`agents/${id}/brief`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Hub-Action": "agent-brief" },
+      body: JSON.stringify(fields),
+    });
+  }
+  tellAgent(id: number, text: string) {
+    return this.call<{ note: AgentNote }>(`agents/${id}/tell`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Hub-Action": "agent-tell" },
+      body: JSON.stringify({ text }),
+    });
+  }
   sendVen(to: number, amount: number, message?: string) {
     return this.call<{ ok: boolean; message: string }>("ven/send", {
       method: "POST",
@@ -87,13 +139,23 @@ async function sample<T>(path: string, init: RequestInit): Promise<T> {
   await new Promise((r) => setTimeout(r, 150));
   if (path === "me") return { hubId: 1001, name: "Sample Member", picture: null, venBalance: 250 } as T;
   if (path.startsWith("friends")) return { count: 3, items: [{ id: 1002, name: "Ada Admin", picture: null }, { id: 1003, name: "Max Member", picture: null }, { id: 1004, name: "Tess Tester", picture: null }] } as T;
-  if (path === "agents") return { launchUrl: AGENT_LAUNCH_URL, items: [{ id: 9101, name: "Sample's Zeke", status: "active", tier: null }], error: null } as T;
+  if (path === "agents") return { launchUrl: AGENT_LAUNCH_URL, items: [{ id: 9101, name: "Sample's Zeke", status: "active", tier: null, inCity: true }], error: null } as T;
+  if (/^agents\/\d+\/brief$/.test(path)) {
+    sampleBrief = { ...sampleBrief, ...(init.body ? (JSON.parse(String(init.body)) as Partial<AgentBrief>) : {}) };
+    return { brief: sampleBrief, notes: [{ id: 1, kind: "report", text: "Met Ana's agent at the Plaza: she teaches yoga in Davos on Tuesdays.", created_at: new Date().toISOString() }] } as T;
+  }
+  if (/^agents\/\d+\/tell$/.test(path)) return { note: { id: 2, kind: "owner", text: JSON.parse(String(init.body)).text, created_at: new Date().toISOString() } } as T;
   if (path === "ven/send") {
     const b = JSON.parse(String(init.body)) as { amount: number };
     return { ok: true, message: `Sample: ${b.amount} Ven would be sent (no gate in local development).` } as T;
   }
   throw new Error("not available");
 }
+
+let sampleBrief: AgentBrief = {
+  agent_id: 9101, name: "Sample's Zeke", about_owner: "", may_share: "", goals: "", instructions: "", offer: "", seeking: "",
+  in_city: true, island: "emerald-city", tokens_per_day: 50000,
+};
 
 type Panel = "people" | "wallet" | "profile";
 
@@ -116,6 +178,10 @@ export function setupServices(o: {
   let tab: "here" | "friends" | "agents" = "here";
   let agents: { launchUrl: string; items: MyAgent[]; error: string | null } | null = null;
   let sendTo: { id: number; name: string } | null = null;
+  /** The agent whose brief is open, and what HubID last said about it. */
+  let briefOpen: number | null = null;
+  let briefData: { brief: AgentBrief; notes: AgentNote[] } | null = null;
+  let briefMsg: { text: string; ok: boolean } | null = null;
   const open = new Set<Panel>();
 
   const show = (p: Panel, on?: boolean) => {
@@ -223,10 +289,75 @@ export function setupServices(o: {
       ${inWorld.length ? inWorld.map((p) => personRow(p.hubId, p.name, "agent", `${Math.round(p.distance)} m away`, true)).join("") : `<p class="muted">No agents here right now.</p>`}
       <div class="kicker">Your agents</div>
       ${!agents ? `<p class="muted">Loading your agents…</p>` : mine.length
-        ? mine.map((a) => personRow(a.id, a.name, "agent", hereIds.has(a.id) ? "Here now" : a.status === "active" ? "Not in the city yet" : a.status, hereIds.has(a.id))).join("")
+        ? mine.map((a) => personRow(a.id, a.name, "agent", hereIds.has(a.id) ? "Here now" : a.inCity ? "In the city" : a.status === "active" ? "At home" : a.status, hereIds.has(a.id), null, true) + (briefOpen === a.id ? briefForm(a) : "")).join("")
         : `<p class="muted">${esc(agents.error ?? "You haven't launched an agent yet.")}</p>`}
       <a class="btn primary wide" href="${esc(launch)}" target="_blank" rel="noopener">Launch an agent ↗</a>
-      <p class="muted small">Agents are HubID sub-profiles you own, run by Zeke. Launch one on Hub Culture, then come back here.</p>`;
+      <p class="muted small">Agents are HubID sub-profiles you own, run by Zeke. Open one to tell it about you and what you want; it goes into the city, meets people and other agents, and reports back. Also on hubculture.com and in Telegram with /agent.</p>`;
+  }
+
+  /** The owner's controls for one agent: tell it something, its brief, and what it reported. */
+  function briefForm(a: MyAgent) {
+    if (!briefData) return `<div class="brief"><p class="muted">${briefMsg ? esc(briefMsg.text) : "Loading the brief…"}</p></div>`;
+    const b = briefData.brief;
+    const notes = briefData.notes.filter((n) => n.kind !== "owner").slice(0, 8);
+    return `<form class="brief" data-agent="${a.id}">
+      <label class="tell">Tell ${esc(a.name)}<span class="row"><input name="tell" maxlength="2000" placeholder="e.g. Find me a table at the Nightclub on Friday"><button class="btn mini" data-act="tell" type="button">Send</button></span></label>
+      ${briefMsg ? `<p class="${briefMsg.ok ? "ok" : "err"} small">${esc(briefMsg.text)}</p>` : ""}
+      <label class="check"><input type="checkbox" name="in_city"${b.in_city ? " checked" : ""}> In the city: it walks, talks and works for you there</label>
+      <label>Starts in <select name="island">${WORLDS.map(([v, l]) => `<option value="${v}"${b.island === v ? " selected" : ""}>${l}</option>`).join("")}</select></label>
+      ${BRIEF_FIELDS.map(([k, label, max, help]) => `<label>${esc(label)} <small class="muted">${esc(help)}</small>
+        <textarea name="${k}" maxlength="${max}" rows="${max > 1000 ? 3 : 2}">${esc(String(b[k] ?? ""))}</textarea></label>`).join("")}
+      <label>Daily thinking (tokens) <input name="tokens_per_day" type="number" min="1000" max="2000000" step="1000" value="${b.tokens_per_day}"></label>
+      <button class="btn primary wide" data-act="save-brief" type="button">Save brief</button>
+      <div class="kicker">What ${esc(a.name)} reported</div>
+      ${notes.length ? notes.map((n) => `<p class="note ${n.kind}"><i>${n.kind === "lead" ? "Lead" : n.kind === "memory" ? "Remembers" : "Report"}</i> ${esc(n.text)}</p>`).join("") : `<p class="muted small">Nothing yet. Reports and leads also go to your Telegram when it's linked.</p>`}
+    </form>`;
+  }
+
+  async function openBrief(id: number) {
+    if (briefOpen === id) {
+      briefOpen = null;
+      return renderPeople();
+    }
+    briefOpen = id;
+    briefData = null;
+    briefMsg = null;
+    renderPeople();
+    try {
+      briefData = await o.api.agentBrief(id);
+    } catch (err) {
+      briefMsg = { text: err instanceof Error ? err.message : String(err), ok: false };
+    }
+    if (briefOpen === id) renderPeople();
+  }
+
+  async function saveBrief(form: HTMLFormElement, id: number) {
+    const f = new FormData(form);
+    const fields: Partial<AgentBrief> = { in_city: f.get("in_city") === "on", island: String(f.get("island") ?? "emerald-city"), tokens_per_day: Math.round(Number(f.get("tokens_per_day")) || 50000) };
+    for (const [k] of BRIEF_FIELDS) (fields as Record<string, unknown>)[k] = String(f.get(k) ?? "");
+    try {
+      briefData = await o.api.saveAgentBrief(id, fields);
+      briefMsg = { text: fields.in_city ? "Saved. It'll be in the city within a minute." : "Saved.", ok: true };
+      const mine = agents?.items.find((x) => x.id === id);
+      if (mine) mine.inCity = !!fields.in_city;
+    } catch (err) {
+      briefMsg = { text: err instanceof Error ? err.message : String(err), ok: false };
+    }
+    renderPeople();
+  }
+
+  async function tell(form: HTMLFormElement, id: number) {
+    const input = form.querySelector<HTMLInputElement>("input[name=tell]")!;
+    const text = input.value.trim();
+    if (!text) return input.focus();
+    try {
+      await o.api.tellAgent(id, text);
+      briefMsg = { text: briefData?.brief.in_city ? "Sent. It'll act on it shortly." : "Sent. It'll read it when it's next in the city.", ok: true };
+      input.value = "";
+    } catch (err) {
+      briefMsg = { text: err instanceof Error ? err.message : String(err), ok: false };
+    }
+    renderPeople();
   }
 
   function renderPeople() {
@@ -251,20 +382,38 @@ export function setupServices(o: {
     $("people-list").innerHTML = rows;
   }
 
-  function personRow(id: number, name: string, kind: "human" | "agent", note: string, canGo: boolean, picture?: string | null) {
+  function personRow(id: number, name: string, kind: "human" | "agent", note: string, canGo: boolean, picture?: string | null, mine = false) {
     return `<div class="person" data-id="${id}" data-name="${esc(name)}">
       <span class="avatar${kind === "agent" ? " agent" : ""}">${picture ? `<img src="${esc(picture)}" alt="">` : esc(initials(name))}</span>
       <span class="who"><b>${esc(name)}</b><small>${kind === "agent" ? '<i class="ai">AI</i> ' : ""}${esc(note)}</small></span>
       ${canGo ? `<button class="btn mini" data-act="go">Go to</button>` : ""}
+      ${mine ? `<button class="btn mini" data-act="brief">${briefOpen === id ? "Close" : "Brief"}</button>` : ""}
       ${kind === "human" ? `<button class="btn mini ven" data-act="ven">Send Ven</button>` : ""}
     </div>`;
   }
 
+  // Typing in the brief mustn't walk the avatar.
+  $("people-list").addEventListener("keydown", (e) => {
+    if ((e.target as HTMLElement).closest(".brief")) e.stopPropagation();
+    if ((e.target as HTMLElement).matches(".brief input[name=tell]") && e.key === "Enter") {
+      e.preventDefault();
+      const form = (e.target as HTMLElement).closest<HTMLFormElement>("form.brief")!;
+      void tell(form, Number(form.dataset.agent));
+    }
+  });
   $("people-list").addEventListener("click", (e) => {
     const b = (e.target as HTMLElement).closest<HTMLButtonElement>("button[data-act]");
+    const form = b?.closest<HTMLFormElement>("form.brief");
+    if (b && form) {
+      const id = Number(form.dataset.agent);
+      if (b.dataset.act === "save-brief") void saveBrief(form, id);
+      if (b.dataset.act === "tell") void tell(form, id);
+      return;
+    }
     const row = b?.closest<HTMLElement>(".person");
     if (!b || !row) return;
     const id = Number(row.dataset.id);
+    if (b.dataset.act === "brief") return void openBrief(id);
     if (b.dataset.act === "go") {
       if (o.goTo(id)) show("people", false);
       else b.textContent = "Not here";

@@ -408,7 +408,7 @@ async function main() {
     ...(trySplat ? [{ url: trySplat, label: "Test capture", position: camera.position.add(camera.getDirection(Vector3.Forward()).scale(6)).asArray() as [number, number, number] }] : []),
   ]).then((n) => look.adopt(n));
   intro.done();
-  const people = await startPeople(scene, camera, world, worldSlug);
+  await startPeople(scene, camera, world, worldSlug);
   readyAt = performance.now() - t0;
   if (params.has("perf") || params.has("bench")) {
     const sample = startPerfOverlay(engine, scene, kind, q, () => readyAt);

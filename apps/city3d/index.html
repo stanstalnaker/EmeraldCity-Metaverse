@@ -172,6 +172,16 @@
       .person:hover { background: rgba(255,255,255,.05); }
       .person .who b { display: block; font-weight: 600; font-size: 14px; }
       .person .who small { color: var(--muted); font-size: 12px; }
+      .brief { display: grid; gap: 10px; margin: 2px 0 14px 48px; padding: 12px; border-radius: 12px; background: rgba(255,255,255,0.05); }
+      .brief label { display: grid; gap: 4px; font-size: 13px; font-weight: 600; }
+      .brief label small { font-weight: 400; }
+      .brief label.check { display: flex; gap: 8px; align-items: center; font-weight: 500; }
+      .brief textarea, .brief input:not([type=checkbox]), .brief select { width: 100%; box-sizing: border-box; font: inherit; font-weight: 400; color: inherit; background: rgba(0,0,0,0.25); border: 1px solid rgba(255,255,255,0.15); border-radius: 8px; padding: 7px 9px; resize: vertical; }
+      .brief .tell .row { display: grid; grid-template-columns: 1fr auto; gap: 6px; }
+      .brief .note { margin: 0; font-size: 13px; line-height: 1.4; }
+      .brief .note i { font-style: normal; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin-right: 4px; }
+      .brief .note.lead i { color: #7be0a6; }
+      .brief .ok { color: #7be0a6; margin: 0; } .brief .err { color: #ff9a8a; margin: 0; }
       .avatar { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; overflow: hidden; font: 800 12px Montserrat, sans-serif; color: #fff; background: var(--hub-blue); }
       .avatar img { width: 100%; height: 100%; object-fit: cover; }
       .avatar.agent { background: linear-gradient(135deg, var(--zeke), var(--zeke-blue)); color: #fff; }

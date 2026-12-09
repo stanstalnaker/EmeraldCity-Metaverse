@@ -32,6 +32,25 @@ export interface AgentDef {
   decideEverySec?: number;
   /** Walking pace, m/s (default 1.4, a person's pace). */
   walkSpeed?: number;
+  /** From the owner's brief (HubID). Private to the agent and its owner, except `mayShare`. */
+  ownerName?: string;
+  aboutOwner?: string;
+  mayShare?: string;
+  goals?: string;
+  /** Public to other agents in the city. */
+  offer?: string;
+  seeking?: string;
+}
+
+/** The parts of an agent's definition its owner can change while it runs. */
+export type BriefUpdate = Partial<Pick<AgentDef, "name" | "ownerName" | "aboutOwner" | "mayShare" | "goals" | "instructions" | "offer" | "seeking" | "tokensPerDay" | "maxAutoPayVen">>;
+
+export type DirectoryEntry = NonNullable<Perception["directory"]>[number];
+export type MemoryEntry = NonNullable<Perception["memory"]>[number];
+
+/** Where an agent's reports, memories and leads are kept for its owner (HubID notes). */
+export interface NoteSink {
+  save(agent: AgentDef, kind: "report" | "memory" | "lead", text: string): Promise<void>;
 }
 
 export interface ActivityEntry {
@@ -49,8 +68,15 @@ export interface RuntimeDeps {
   zekeTreasury: number;
   /** Ask the owner to approve a payment over the agent's limit (Telegram, the 3D panel). */
   askOwner?: (agent: AgentDef, what: string) => Promise<boolean>;
+  /** Other agents in the city (public offer/seeking), for finding who can help. */
+  directory?: (self: AgentRuntime) => DirectoryEntry[];
+  /** Keeps reports, memories and leads for the owner. */
+  notes?: NoteSink;
   now?: () => number;
 }
+
+/** At most this many notes to the owner per hour, so a chatty brain can't flood them. */
+const NOTES_PER_HOUR = 30;
 
 const TICK_MS = 200;
 const ARRIVE_RADIUS = 6;
@@ -59,6 +85,9 @@ export class AgentRuntime {
   readonly agent: CityAgent;
   readonly desk: TradeDesk;
   readonly activity: ActivityEntry[] = [];
+  /** What it remembered and the leads it found (newest first), from HubID and this run. */
+  memory: MemoryEntry[] = [];
+  private noteTimes: number[] = [];
   private island: string;
   private world: WorldInfo | null;
   private x = 0;
@@ -122,6 +151,31 @@ export class AgentRuntime {
     this.soon();
   }
 
+  /** The owner changed the brief (on hubculture.com, Telegram or in the city). */
+  updateBrief(u: BriefUpdate) {
+    const changed = (Object.keys(u) as (keyof BriefUpdate)[]).filter((k) => u[k] !== undefined && u[k] !== this.def[k]);
+    if (!changed.length) return;
+    Object.assign(this.def, Object.fromEntries(changed.map((k) => [k, u[k]])));
+    this.log("decided", `Brief updated by owner (${changed.join(", ")})`);
+    this.soon();
+  }
+
+  /** A message from the owner ("tell Nova to …"): heard first, acted on next. */
+  ownerSays(text: string) {
+    this.hear(this.def.ownerName || "Your owner", this.def.ownerHubId, text, true, true);
+    this.soon();
+  }
+
+  /** A new session token for presence (used from the next reconnect). */
+  renewToken(token: string) {
+    this.def.token = token;
+    this.agent.setToken(token);
+  }
+
+  get islandSlug() {
+    return this.island;
+  }
+
   /** The Ven gateway: the owner adds Ven to the wallet and buys more thinking for today. */
   async topUp(ven: number, extraTokens = 0) {
     const l = this.deps.ledger as Ledger & { credit?: (id: number, v: number, memo?: string) => void };
@@ -141,7 +195,8 @@ export class AgentRuntime {
       position: this.world ? { x: Math.round(this.x), z: Math.round(this.z) } : null, walking: !!this.walker,
       paused: this.paused, tokensToday: this.tokensToday, tokensPerDay: this.def.tokensPerDay + this.extraTokens,
       ven: await this.deps.ledger.balance(this.def.hubId), ledger: this.deps.ledger.mode,
-      instructions: this.def.instructions, trades: [...this.desk.trades.values()].slice(-20),
+      instructions: this.def.instructions, goals: this.def.goals ?? "", offer: this.def.offer ?? "", seeking: this.def.seeking ?? "",
+      memory: this.memory.slice(0, 10), trades: [...this.desk.trades.values()].slice(-20),
     };
   }
 
@@ -198,6 +253,20 @@ export class AgentRuntime {
     }
   }
 
+  /** Save a report, memory or lead for the owner, within the hourly limit. */
+  private async keep(kind: "report" | "memory" | "lead", text: string) {
+    if (!this.deps.notes) return;
+    const t = this.now();
+    this.noteTimes = this.noteTimes.filter((x) => t - x < 3_600_000);
+    if (this.noteTimes.length >= NOTES_PER_HOUR) return this.log("error", `Not saving ${kind}: ${NOTES_PER_HOUR} notes this hour already`);
+    this.noteTimes.push(t);
+    try {
+      await this.deps.notes.save(this.def, kind, text);
+    } catch (e) {
+      this.log("error", `Couldn't save ${kind}: ${e instanceof Error ? e.message : e}`);
+    }
+  }
+
   private pause(why: string) {
     if (this.paused !== why) this.log("paused", why);
     this.paused = why;
@@ -211,7 +280,22 @@ export class AgentRuntime {
       case "say":
         this.agent.say(this.room, a.text);
         return this.log("said", a.text);
-      case "report": return this.log("report", a.text);
+      case "report":
+        this.log("report", a.text);
+        return this.keep("report", a.text);
+      case "remember":
+        if (this.memory.some((m) => m.text === a.text)) return;
+        this.memory.unshift({ kind: "memory", text: a.text, at: new Date(this.now()).toISOString() });
+        this.memory = this.memory.slice(0, 40);
+        this.log("decided", `Remembered: ${a.text}`);
+        return this.keep("memory", a.text);
+      case "lead": {
+        if (this.memory.some((m) => m.kind === "lead" && m.text === a.text)) return;
+        this.memory.unshift({ kind: "lead", text: a.text, at: new Date(this.now()).toISOString() });
+        this.memory = this.memory.slice(0, 40);
+        this.log("report", `Lead: ${a.text}`);
+        return this.keep("lead", a.text);
+      }
       case "wait":
         this.nextDecision = this.now() + a.seconds * 1000;
         return;
@@ -344,6 +428,12 @@ export class AgentRuntime {
       agent: { hubId: this.def.hubId, name: this.def.name, ownerHubId: this.def.ownerHubId },
       persona: this.def.persona,
       instructions: this.def.instructions,
+      owner: { hubId: this.def.ownerHubId, name: this.def.ownerName ?? "", about: this.def.aboutOwner ?? "", mayShare: this.def.mayShare ?? "" },
+      goals: this.def.goals ?? "",
+      offer: this.def.offer ?? "",
+      seeking: this.def.seeking ?? "",
+      directory: (this.deps.directory?.(this) ?? []).slice(0, 20),
+      memory: this.memory.slice(0, 20),
       location: { island: this.islandName, world: this.world?.slug ?? null, near: this.nearName, walking: !!this.walker },
       places: (this.world?.places ?? []).map((p) => ({ id: p.id, label: p.label, kind: p.kind, distance: Math.round(Math.hypot(p.x - this.x, p.z - this.z)) })).sort((a, b) => a.distance - b.distance).slice(0, 20),
       islands: this.deps.atlas.islands.map((i) => ({ slug: i.slug, name: i.name, has3d: !!(i.world && this.deps.atlas.worlds.has(i.world)) })),
@@ -406,10 +496,10 @@ export class AgentRuntime {
     }
   }
 
-  private hear(from: string, fromHubId: number, text: string, direct: boolean) {
-    this.heard.push({ from, fromHubId, text: text.slice(0, 600), at: new Date(this.now()).toISOString(), direct });
+  private hear(from: string, fromHubId: number, text: string, direct: boolean, fromOwner = false) {
+    this.heard.push({ from, fromHubId, text: text.slice(0, fromOwner ? 2000 : 600), at: new Date(this.now()).toISOString(), direct, ...(fromOwner ? { fromOwner: true } : {}) });
     if (this.heard.length > 40) this.heard.shift();
-    this.log("heard", `${from}: ${text.slice(0, 200)}`);
+    this.log("heard", `${fromOwner ? "Owner" : from}: ${text.slice(0, 200)}`);
   }
 
   private soon() {

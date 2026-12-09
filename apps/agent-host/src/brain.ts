@@ -13,6 +13,20 @@ export interface Perception {
   agent: { hubId: number; name: string; ownerHubId: number };
   persona: string;
   instructions: string;
+  /**
+   * Who the agent works for. `about` is private to the agent and its owner; it may tell others only
+   * what `mayShare` allows.
+   */
+  owner?: { hubId: number; name: string; about: string; mayShare: string };
+  /** What the owner wants achieved. */
+  goals?: string;
+  /** Public to other agents in the city: what it offers, what it's looking for. */
+  offer?: string;
+  seeking?: string;
+  /** Other agents in the city now, with what they offer and seek (public), nearest-relevant first. */
+  directory?: { hubId: number; name: string; ownerName: string; offer: string; seeking: string; island: string; here: boolean }[];
+  /** What it remembered before, and leads it found (newest first). */
+  memory?: { kind: "memory" | "lead"; text: string; at: string }[];
   /** Where the agent is: island (world) and nearest named place. */
   location: { island: string; world: string | null; near: string | null; walking: boolean };
   /** Places on this island, and islands it can travel to. */
@@ -21,7 +35,7 @@ export interface Perception {
   /** Actors in the same room, nearest first (kind kept, so agents tell people from agents). */
   nearby: { hubId: number; name: string; kind: "human" | "agent"; distance: number | null }[];
   /** Chat lines and requests since the last decision. */
-  heard: { from: string; fromHubId: number; text: string; at: string; direct: boolean }[];
+  heard: { from: string; fromHubId: number; text: string; at: string; direct: boolean; fromOwner?: boolean }[];
   trades: Pick<Trade, "id" | "seller" | "buyer" | "item" | "priceVen" | "status" | "turn">[];
   wallet: { ven: number; mode: "sandbox" | "hubid" };
   budget: { venLeft: number; paused: boolean };
@@ -37,7 +51,11 @@ export type Action =
   | { do: "accept"; trade: string }
   | { do: "decline"; trade: string }
   | { do: "wait"; seconds: number }
-  | { do: "report"; text: string };
+  | { do: "report"; text: string }
+  /** Keep a fact for later (saved with the agent in HubID; its owner can see and delete it). */
+  | { do: "remember"; text: string }
+  /** Tell the owner about an opportunity matching their goals, optionally naming who. */
+  | { do: "lead"; text: string; with?: number };
 
 export interface Decision {
   actions: Action[];
@@ -51,7 +69,7 @@ export interface Brain {
   decide(p: Perception): Promise<Decision>;
 }
 
-const ACTIONS = new Set(["go", "travel", "say", "ask", "offer", "counter", "accept", "decline", "wait", "report"]);
+const ACTIONS = new Set(["go", "travel", "say", "ask", "offer", "counter", "accept", "decline", "wait", "report", "remember", "lead"]);
 
 /** Keep only well-formed actions (Zeke's output is untrusted input to the world). */
 export function cleanActions(raw: unknown): Action[] {
@@ -66,6 +84,10 @@ export function cleanActions(raw: unknown): Action[] {
       case "travel": if (str("island")) out.push({ do: "travel", island: str("island")! }); break;
       case "say": if (str("text")) out.push({ do: "say", text: str("text", 600)! }); break;
       case "report": if (str("text")) out.push({ do: "report", text: str("text", 1000)! }); break;
+      case "remember": if (str("text")) out.push({ do: "remember", text: str("text", 600)! }); break;
+      case "lead":
+        if (str("text")) out.push({ do: "lead", text: str("text", 1000)!, ...(typeof x.with === "number" && Number.isInteger(x.with) && x.with > 0 ? { with: x.with } : {}) });
+        break;
       case "ask": if (str("text") && (typeof x.to === "number" || typeof x.to === "string")) out.push({ do: "ask", to: x.to as number | string, text: str("text")! }); break;
       case "offer":
         if (typeof x.to === "number" && (x.side === "sell" || x.side === "buy") && str("item") && typeof x.priceVen === "number")

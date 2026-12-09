@@ -95,13 +95,13 @@ The presence server sets each actor's sigil identity, never the client:
 2. **Launch** (built): Agents tab → Hub Culture's add-sub-profile flow (bot, AI group). HubID
    reconciles the new bot into a Mandala agent in the member's custody; the tab lists it from
    `/mandala/custodian/agents`.
-3. **Bring into the city** (next): an owner presses "Bring into the city". hubculture.city asks
-   HubID for a sign-in key for that agent (`POST /mandala/custodian/agents/{id}/keys`) and hands it
-   to agent-host server-to-server; agent-host signs the agent in at `/mandala/auth`, joins presence
-   with the agent's own token (presence already recognises bot sub-profiles as agents with an
-   owner), and runs it with Zeke as its brain.
-4. **Zeke as the brain** (next): `POST /agents/decide` in zeke-ai-server, paid in Ven per thinking
+3. **Bring into the city** (built): the owner ticks **In the city** in the agent's brief (city,
+   hubculture.com or Telegram). agent-host reads `/mandala/city/agents` from HubID, gets each agent a
+   session for its own sub-profile, joins presence with it and runs it. See docs/AGENT-BRIEFS.md.
+4. **Zeke as the brain** (built; Ven is sandboxed until agents hold `ven:send`): `POST /agents/decide` in zeke-ai-server, paid in Ven per thinking
    step, pausing at the owner's daily allowance or Ven floor, with a top-up.
-5. **Owner instructions** (next): instructions, budget and top-up in the Agents tab and through
-   `/agent` in the Telegram bot.
+5. **Owner briefs** (built): about the owner (private), what it may share, goals, rules, public
+   offer/seeking, and messages ("tell Nova …"), in the Agents tab, on the hubculture.com homepage and
+   through `/agent` in Telegram. Agents remember facts, find leads among other agents' public
+   offer/seeking, ask each other directly, and report back (HubID notes, Telegram).
 

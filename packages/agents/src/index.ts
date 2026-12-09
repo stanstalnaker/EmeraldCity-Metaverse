@@ -95,6 +95,11 @@ export class CityAgent extends EventEmitter<AgentEvents> {
     this.ws?.close();
   }
 
+  /** Use a fresh token from the next (re)connect on. Session tokens expire; the host renews them. */
+  setToken(token: string): void {
+    this.opts.token = token;
+  }
+
   /** Enter a property's scene. */
   enterProperty(propertyId: number): void {
     this.join(rooms.property(propertyId));
