@@ -114,6 +114,28 @@ describe("gate", () => {
     expect(await down.text()).toContain("HubID couldn");
   });
 
+  it("keeps one form token across tabs, so opening a second beta link doesn't expire the first form", async () => {
+    const first = await fetch(`${base}/_gate/login`);
+    const cookie = first.headers.get("set-cookie")!.split(";")[0]!;
+    const token = cookie.split("=")[1]!;
+    expect(await first.text()).toContain(token);
+    // A second tab opens the sign-in page with the same browser cookie: same token, still valid.
+    const second = await fetch(`${base}/_gate/login`, { headers: { Cookie: cookie } });
+    expect(second.headers.get("set-cookie")!.split(";")[0]).toBe(cookie);
+    expect(await second.text()).toContain(token);
+    // The first tab's form still signs in.
+    const r = await fetch(`${base}/_gate/login`, {
+      method: "POST",
+      redirect: "manual",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Cookie: cookie },
+      body: new URLSearchParams({ email: "tester@hub.test", password: "pw", csrf: token, next: "https://city.beta.hubculture.city/" }).toString(),
+    });
+    expect(r.status).toBe(303);
+    // A malformed cookie gets a fresh token.
+    const odd = await fetch(`${base}/_gate/login`, { headers: { Cookie: "ec_beta_csrf=<script>" } });
+    expect(odd.headers.get("set-cookie")).not.toContain("<script>");
+  });
+
   it("refuses a sign-in without the form's own token, and signs out everywhere", async () => {
     const forged = await fetch(`${base}/_gate/login`, { method: "POST", redirect: "manual", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: "email=tester%40hub.test&password=pw&csrf=x" });
     expect(forged.status).toBe(400);

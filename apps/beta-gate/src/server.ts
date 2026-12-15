@@ -117,6 +117,11 @@ export function startGate(o: GateOptions) {
   };
   const maxSend = o.maxSendVen ?? 1000;
 
+  /** The browser's current form token if it has a well-formed one, else a new one. */
+  const formToken = (have: string | undefined) => (have && /^[A-Za-z0-9_-]{24}$/.test(have) ? have : randomBytes(18).toString("base64url"));
+  /** Two hours, so a sign-in page left open over lunch still works. */
+  const csrfCookie = (v: string) => `${CSRF_COOKIE}=${v}; Path=/_gate; Max-Age=7200; HttpOnly; SameSite=Strict${o.insecureCookies ? "" : "; Secure"}`;
+
   const server = createServer(async (req, res) => {
     const url = new URL(req.url ?? "/", "http://gate");
     const cookies = parseCookies(req.headers.cookie);
@@ -130,8 +135,10 @@ export function startGate(o: GateOptions) {
       if (url.pathname === "/_gate/login" && req.method === "GET") {
         const next = safeNext(url.searchParams.get("next"), o.domain, `${o.loginOrigin}/`);
         if (await openSession(cookies[COOKIE], o.secret)) return send(res, 302, "", { Location: next });
-        const csrf = randomBytes(18).toString("base64url");
-        return html(res, 200, loginPage({ next, csrf }), { "Set-Cookie": `${CSRF_COOKIE}=${csrf}; Path=/_gate; Max-Age=1800; HttpOnly; SameSite=Strict${o.insecureCookies ? "" : "; Secure"}` });
+        // Keep the form token this browser already has: opening a second beta link (another tab)
+        // must not invalidate the sign-in form in the first.
+        const csrf = formToken(cookies[CSRF_COOKIE]);
+        return html(res, 200, loginPage({ next, csrf }), { "Set-Cookie": csrfCookie(csrf) });
       }
 
       if (url.pathname === "/_gate/login" && req.method === "POST") {
@@ -139,9 +146,9 @@ export function startGate(o: GateOptions) {
         const next = safeNext(form.get("next"), o.domain, `${o.loginOrigin}/`);
         const email = (form.get("email") ?? "").trim();
         const csrf = form.get("csrf") ?? "";
-        const fresh = randomBytes(18).toString("base64url");
+        const fresh = formToken(cookies[CSRF_COOKIE]);
         const again = (error: string, status = 401) =>
-          html(res, status, loginPage({ next, csrf: fresh, email, error }), { "Set-Cookie": `${CSRF_COOKIE}=${fresh}; Path=/_gate; Max-Age=1800; HttpOnly; SameSite=Strict${o.insecureCookies ? "" : "; Secure"}` });
+          html(res, status, loginPage({ next, csrf: fresh, email, error }), { "Set-Cookie": csrfCookie(fresh) });
         const expected = cookies[CSRF_COOKIE] ?? "";
         if (!csrf || csrf.length !== expected.length || !timingSafeEqual(Buffer.from(csrf), Buffer.from(expected))) return again("Your sign-in form expired. Please try again.", 400);
         const ip = String(req.headers["x-forwarded-for"] ?? req.socket.remoteAddress ?? "").split(",")[0]!.trim();
