@@ -33,6 +33,36 @@ Put a TLS reverse proxy in front (Caddy, nginx, or a load balancer):
 
 Set `NEXT_PUBLIC_PRESENCE_URL=wss://presence.beta.hubculture.city` and `VITE_PRESENCE_URL` for the VR app.
 
+## Bevy preview at city.beta.hubculture.city/bevy/
+
+[hub-culture/emerald-city-bevy](https://github.com/hub-culture/emerald-city-bevy) is a second client
+for the city, written in Rust with Bevy. It runs side by side with the Babylon city for testing and
+replaces nothing.
+
+- **What it is:** static files only (about 34 MB, 10 MB gzipped), behind the same beta gate.
+- **Member data:** it calls hubculture.city's `/city/api`, which already accepts
+  `city.beta.hubculture.city`, so no server or env changes are needed.
+- **What it doesn't have yet:** presence, voice, the AI Zeke and agent briefs.
+
+**Build** (needs Rust 1.97.1 or newer and the `wasm32-unknown-unknown` target), or download the
+`emerald-city-web` artifact from that repo's CI run:
+
+```bash
+git clone https://github.com/hub-culture/emerald-city-bevy /srv/emerald-city-bevy
+cd /srv/emerald-city-bevy && git checkout claude/beta-preview-fixes   # main, once merged
+rustup update stable && rustup target add wasm32-unknown-unknown
+cargo install trunk --locked
+cd app && trunk build --release                                       # writes /srv/emerald-city-bevy/dist
+```
+
+Then add the `/bevy/*` block above to the Caddyfile, before the catch-all `handle`, and reload
+Caddy.
+
+**Check:**
+1. https://city.beta.hubculture.city/bevy/?world=davos opens at the ICON.
+2. Signed in to hubculture.city, the HubID chip shows your name.
+3. https://city.beta.hubculture.city/ is still the Babylon city.
+
 ## Beta access: HubID, not passwords
 
 Every `*.beta.hubculture.city` site is behind one HubID sign-in (`apps/beta-gate`):
@@ -60,6 +90,12 @@ city.beta.hubculture.city { import beta_gate
                           file_server }
   handle_path /unity/*  { root * /srv/unity
                           file_server }
+  # The Bevy (Rust) preview of the city, side by side with the Babylon city: see below.
+  redir /bevy /bevy/
+  handle_path /bevy/* { root * /srv/emerald-city-bevy/dist
+                        encode { gzip
+                                 match header Content-Type application/wasm* text/* application/javascript* }
+                        file_server }
   handle { root * /srv/emerald-city-beta/apps/city3d/dist
            file_server } }
 # Presence checks the HubID token itself; no gate (browsers can't send cookies or passwords on WebSockets cross-site).
