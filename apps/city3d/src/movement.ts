@@ -14,7 +14,8 @@ import type { Portal } from "@emerald-city/world";
  *   C              down (fly)             double-click the floor: walk there (any key stops)
  *
  * Steps and kerbs: a blocked move retries lifted by up to STEP metres, so stairs and pavements are
- * climbed instead of stopping you. Terrain worlds stand on their heightmap (groundAt).
+ * climbed instead of stopping you. Terrain worlds stand on their heightmap (groundAt), walking or
+ * flying: the ground is a hard stop, so nobody ends up underground.
  */
 export interface Mover {
   /** Called every frame with where the eye was and where it is now. */
@@ -33,6 +34,8 @@ export const SPEED = { walk: 5, run: 12, fly: 28, flyFast: 90, turn: 1.9, jump: 
 export const EYE = 1.7;
 const STEP = 0.45;
 const RADIUS = 0.45;
+/** Lowest the feet may go in a world without a heightmap (the city's streets are at about 0). */
+const FLOOR = -2;
 
 export function setupMovement(
   scene: Scene,
@@ -164,9 +167,21 @@ export function setupMovement(
 
     const before = body.position.clone();
     if (flying) {
-      body.position.addInPlace(vel.scale(dt));
+      // Sideways flight is free (over rooftops, through trees); going down stops on whatever is
+      // solid below, so you land on floors and roofs instead of sinking into them.
+      body.position.x += vel.x * dt;
+      body.position.z += vel.z * dt;
+      const dy = vel.y * dt;
+      if (dy < 0) body.moveWithCollisions(new Vector3(0, dy, 0));
+      else body.position.y += dy;
       vy = 0;
       grounded = false;
+      const g = o.groundAt ? o.groundAt(body.position.x, body.position.z) : null;
+      if (g !== null && body.position.y < g) {
+        body.position.y = g;
+        if (vel.y < 0) vel.y = 0;
+      }
+      if (body.position.y < FLOOR) body.position.y = FLOOR;
     } else {
       // Horizontal, with steps; then vertical, with gravity.
       moveBody(new Vector3(vel.x * dt, 0, vel.z * dt));
@@ -185,6 +200,12 @@ export function setupMovement(
       const g = o.groundAt ? o.groundAt(body.position.x, body.position.z) : null;
       if (g !== null && body.position.y <= g) {
         body.position.y = g;
+        vy = Math.max(vy, 0);
+        grounded = true;
+      }
+      // Anywhere else: never fall out of the world.
+      if (body.position.y < FLOOR) {
+        body.position.y = FLOOR;
         vy = Math.max(vy, 0);
         grounded = true;
       }

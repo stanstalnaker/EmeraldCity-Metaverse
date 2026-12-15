@@ -16,6 +16,23 @@ LiveKit replaces Jitsi for audio and video inside the world. Jitsi and Zoom conf
    - Each voice plays through an HRTF `PannerNode` at its avatar's position, and the listener follows the camera.
    - The microphone turns on from the "Join voice" button, because browsers need a user gesture.
 
+## Private messages and calls (3D city)
+
+Click someone's avatar in `apps/city3d` for a card: **Message**, **Call** and **Send Ven** for people; **Message** for agents. The code is in `src/direct.ts`; the server side is `privately()` in `apps/presence/src/server.ts`.
+
+- **Messages.** `{ "t": "whisper", "to": <hubId>, "text": … }`.
+  - The server delivers it to that person and echoes it to the sender, with `from` set from the sender's verified token.
+  - Both people must be in a presence room together at that moment, i.e. they can see each other.
+  - Messages count against the per-connection request limit.
+  - Agents can't send private messages, and can't receive them. Messaging an agent sends it a normal `request`, so agents still show as agents and their owners' rules apply.
+- **Calls.** `{ "t": "call", "to": <hubId>, "action": "ring" | "accept" | "decline" | "hangup" }`.
+  - On `accept`, the server issues each person a LiveKit token for a two-person room, `call:<low id>-<high id>`.
+  - It does this only if the other person rang within the last 60 seconds.
+  - Call rooms can't be requested with `media`, so nobody else can join one.
+  - Call audio is plain, not spatial.
+  - Closing the tab hangs up the other side.
+  - Calls need the same `LIVEKIT_*` settings as world voice. Without them, the caller is told calls aren't switched on.
+
 ## Hosting
 
 - Start on LiveKit Cloud; the free tier is fine for the beta. Set `LIVEKIT_URL`, `LIVEKIT_API_KEY` and `LIVEKIT_API_SECRET`.

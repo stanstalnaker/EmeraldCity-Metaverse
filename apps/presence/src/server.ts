@@ -1,6 +1,7 @@
 import type { IncomingMessage } from "node:http";
 import { WebSocketServer, type WebSocket } from "ws";
 import {
+  callRoom,
   isAgent,
   parseClientMessage,
   type Actor,
@@ -108,6 +109,7 @@ export function startPresenceServer(opts: PresenceServerOptions): WebSocketServe
       const msg = parseClientMessage(data.toString());
       if (!msg) return send(socket, { t: "error", code: "bad_message", message: "unrecognised message" });
       if (msg.t === "request" || msg.t === "reply") return direct(member, msg);
+      if (msg.t === "whisper" || msg.t === "call") return privately(member, msg);
       if (!ROOM_PATTERN.test(msg.room)) return send(socket, { t: "error", code: "bad_room", message: msg.room });
 
       if (isAgent(actor) && (msg.t === "move" || msg.t === "join") && !actor.scopes.includes("city:move")) {
@@ -164,6 +166,7 @@ export function startPresenceServer(opts: PresenceServerOptions): WebSocketServe
 
     socket.on("close", () => {
       for (const room of [...member.rooms.keys()]) leave(member, room);
+      endCalls(member);
       if (online.get(actor.hubId) === member) online.delete(actor.hubId);
     });
   });
@@ -199,6 +202,78 @@ export function startPresenceServer(opts: PresenceServerOptions): WebSocketServe
     const target = online.get(msg.to);
     if (!target) return fail("unavailable", "requester is no longer online");
     send(target.socket, { t: "reply", from: actor, id: msg.id, body: msg.body });
+  }
+
+  /** Calls ringing (room → who rang, when) and connected (room). */
+  const ringing = new Map<string, { from: number; at: number }>();
+  const inCall = new Set<string>();
+  const RING_MS = 60_000;
+
+  const otherIn = (room: string, self: number) => room.slice(5).split("-").map(Number).find((id) => id !== self)!;
+  function endCalls(member: Member) {
+    const me = member.actor.hubId;
+    for (const room of [...ringing.keys(), ...inCall]) {
+      const ids = room.slice(5).split("-").map(Number);
+      if (!ids.includes(me)) continue;
+      ringing.delete(room);
+      inCall.delete(room);
+      const other = online.get(otherIn(room, me));
+      if (other) send(other.socket, { t: "call", from: member.actor, action: "hangup", room });
+    }
+  }
+
+  /**
+   * Private messages and calls between two people who are in a room together right now (you can
+   * see each other). Identity comes from the token, never the message. Agents are reached through
+   * requests instead, and may not open private conversations with people.
+   */
+  function privately(member: Member, msg: Extract<ReturnType<typeof parseClientMessage>, { t: "whisper" | "call" }>) {
+    const { actor, socket } = member;
+    const fail = (code: string, message: string) => send(socket, { t: "error", code, message });
+    const now = Date.now();
+    member.requestTimes = member.requestTimes.filter((t) => now - t < 60_000);
+    if (member.requestTimes.length >= requestsPerMinute) return fail("rate_limited", "too many messages");
+    member.requestTimes.push(now);
+
+    if (isAgent(actor)) return fail("forbidden", "agents use requests, not private messages");
+    const target = online.get(msg.to);
+    const room = callRoom(actor.hubId, msg.to);
+    // Hanging up or declining always reaches the other side's last connection, if any.
+    if (msg.t === "call" && (msg.action === "hangup" || msg.action === "decline")) {
+      ringing.delete(room);
+      inCall.delete(room);
+      if (target) send(target.socket, { t: "call", from: actor, action: msg.action, room });
+      return;
+    }
+    if (!target || target === member) return fail("unavailable", "they're not here any more");
+    if (target.actor.kind !== "human") return fail("bad_target", "message agents with a request");
+    if (![...member.rooms.keys()].some((r) => target.rooms.has(r))) return fail("unavailable", "you're no longer in the same place");
+
+    if (msg.t === "whisper") {
+      const out: ServerMessage = { t: "whisper", from: actor, to: msg.to, text: msg.text, at: now };
+      send(target.socket, out);
+      send(socket, out);
+      return;
+    }
+    if (!opts.media) return fail("media_unavailable", "media not configured");
+    if (msg.action === "ring") {
+      if (inCall.has(room)) return;
+      ringing.set(room, { from: actor.hubId, at: now });
+      send(target.socket, { t: "call", from: actor, action: "ring", room });
+      return;
+    }
+    // accept: only the person who was rung, while it is still ringing.
+    const ring = ringing.get(room);
+    if (!ring || ring.from !== msg.to || now - ring.at > RING_MS) return fail("call_ended", "that call is no longer ringing");
+    ringing.delete(room);
+    inCall.add(room);
+    send(target.socket, { t: "call", from: actor, action: "accept", room });
+    for (const m of [member, target]) {
+      opts.media
+        .issue(m.actor, room)
+        .then(({ token, expiresAt }) => send(m.socket, { t: "media", room, url: opts.media!.url, token, expiresAt }))
+        .catch(() => send(m.socket, { t: "error", code: "media_failed", message: "could not issue media token" }));
+    }
   }
 
   return wss;

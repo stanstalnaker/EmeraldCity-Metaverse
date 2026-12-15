@@ -14,7 +14,7 @@ import bermudaHeights from "@emerald-city/world/data/bermuda.r16?url";
 import davosTown from "@emerald-city/world/data/davos.osm.json?url";
 import { lotAddresses, villaAddresses, type OsmTown } from "@emerald-city/world";
 import { buildTown } from "./town";
-import { buildPavilions } from "./pavilions";
+import { buildPavilions, iconInside } from "./pavilions";
 import { buildVillas } from "./villas";
 import { buildLandscape } from "./landscape";
 import { People } from "./people";
@@ -30,6 +30,7 @@ import { WorldStreamer } from "./streaming";
 import { crossesPortal, setupMovement } from "./movement";
 import { setButton, setMember, setupUi, splash } from "./ui";
 import { MemberApi, setupServices } from "./services";
+import { setupDirect, type Direct } from "./direct";
 
 const params = new URLSearchParams(location.search);
 const WORLDS: Record<string, { load: () => Promise<{ default: unknown }>; heights?: string; town?: string }> = {
@@ -211,6 +212,9 @@ async function main() {
       openChat("zeke");
       return;
     }
+    if (pick.pickedMesh.metadata?.iconGallery) return showIconGallery();
+    const avatarOf = pick.pickedMesh.metadata?.avatarOf as number | undefined;
+    if (avatarOf && avatarOf > 0 && direct) return direct.card(avatarOf, _evt.clientX, _evt.clientY);
     const portalTo = pick.pickedMesh.metadata?.portal as string | undefined;
     const portal = landscape?.portals.find((p) => p.to === portalTo);
     if (portal) return travel(portal);
@@ -237,6 +241,9 @@ async function main() {
   };
   const travel = (p: Portal) => travelTo(p.to, p.label);
   mover.onMove((from, to) => {
+    // A jump of more than a few metres in one frame is a teleport (Go to, the map), not walking or
+    // flying through a portal: its straight line must not count as passing through one.
+    if (Vector3.DistanceSquared(from, to) > 25 * 25) return;
     for (const p of landscape?.portals ?? []) if (crossesPortal(from, to, p)) return travel(p);
   });
   setupHud({ camera, assetBase, onTeleport: () => { mover.sync(); streamer.update(camera.position); }, fly: params.has("fly"), onFly: (on) => mover.setFlying(on), onStick: (x, y) => mover.setStick(x, y) });
@@ -256,13 +263,16 @@ async function main() {
     mover.sync();
     streamer.update(camera.position);
   };
+  // Local development: a handle for scripted checks (screenshots from set viewpoints).
+  if (import.meta.env.DEV) Object.assign(window, { __city: { scene, camera, goTo } });
   // Services: People, Wallet (Ven), Profile, through the beta gate's member API.
   // On the live site (vr.hubculture.city) they come from hubculture.city/city/api instead (VITE_MEMBER_API).
   const gateUrl = (import.meta.env.VITE_GATE_URL as string | undefined) ?? null;
   const memberApi = (import.meta.env.VITE_MEMBER_API as string | undefined) ?? null;
   const siteUrl = (import.meta.env.VITE_SITE_URL as string | undefined) ?? "https://beta.hubculture.city";
-  setupServices({
+  services = setupServices({
     api: MemberApi.from(memberApi, gateUrl),
+    message: (hubId) => direct?.open(hubId),
     here: () => people?.here() ?? [],
     goTo: (hubId) => {
       const spot = people?.spotNear(hubId);
@@ -363,6 +373,10 @@ async function main() {
     travel: travelTo,
     gateUrl: (import.meta.env.VITE_GATE_URL as string | undefined) ?? null,
     places: [
+      ...(world.pavilions ?? []).flatMap((p) => {
+        const inside = iconInside(scene, p);
+        return inside ? [{ label: "Inside the ICON", group: "Hub Culture", go: () => goTo(inside.position, inside.yaw) }] : [];
+      }),
       ...world.teleports.filter((t) => t.group === "kiosk").map((t) => ({ label: t.label, group: t.id.startsWith("hub-") ? "Hub Culture" : "Landmark", go: () => goTo(new Vector3(t.position.x, t.position.y, t.position.z), t.rotationY) })),
       ...Object.entries(world.spawns).map(([id, sp]) => ({ label: id ? (/^\d+$/.test(id) ? propertyLabel(id) : id[0]!.toUpperCase() + id.slice(1)) : "Lotus", group: /^\d+$/.test(id) ? "Property" : "Place", go: () => goTo(new Vector3(sp.position.x, sp.position.y, sp.position.z), sp.rotationY) })),
       ...(world.villas ?? []).map((v) => ({ label: villaLabel(v.id), group: "Property", go: () => goTo(new Vector3(v.position[0] + Math.sin(v.rotationY) * 16, v.position[1], v.position[2] + Math.cos(v.rotationY) * 16), v.rotationY + Math.PI) })),
@@ -465,6 +479,8 @@ async function presenceToken(): Promise<string | null> {
 
 let chatMode: "everyone" | "zeke" = "everyone";
 let people: People | null = null;
+let direct: Direct | null = null;
+let services: ReturnType<typeof setupServices> | null = null;
 
 async function startPeople(scene: Scene, camera: UniversalCamera, w: WorldManifest, slug: string): Promise<People | null> {
   const url = (import.meta.env.VITE_PRESENCE_URL as string | undefined) ?? (import.meta.env.DEV ? `ws://${location.hostname}:8787` : null);
@@ -487,7 +503,13 @@ async function startPeople(scene: Scene, camera: UniversalCamera, w: WorldManife
   const host = new Vector3(spawn.x + 3, spawn.y, spawn.z + 3);
   const floor = scene.pickWithRay(new Ray(host.add(new Vector3(0, 8, 0)), Vector3.Down(), 40), (m) => m.checkCollisions && m.isEnabled());
   if (floor?.pickedPoint) host.y = floor.pickedPoint.y;
-  people = new People({ scene, camera, worldSlug: slug, url, token, hostPosition: host, log, onVoiceOff: () => setButton("voice-btn", "Voice", false) });
+  direct = setupDirect({ people: () => people, sendVen: (id, name) => services?.sendVenTo(id, name), log });
+  people = new People({
+    scene, camera, worldSlug: slug, url, token, hostPosition: host, log,
+    onVoiceOff: () => setButton("voice-btn", "Voice", false),
+    onWhisper: (from, to, text) => direct?.onWhisper(from, to, text),
+    onCall: (from, action, detail) => direct?.onCall(from, action, detail),
+  });
   const form = $<HTMLFormElement>("chat-form");
   const input = $<HTMLInputElement>("chat-input");
   form.onsubmit = async (e) => {
@@ -567,6 +589,17 @@ function showScreen(mesh: string, c: ScreenContent) {
     $("screen-open").removeAttribute("href");
   }
   panel.style.display = "flex";
+}
+
+/** Photographs of the real ICON's interior (hubicon.co/view). They can't be WebGL textures (no CORS), but plain images show fine. */
+const ICON_PHOTOS = [2, 3, 4, 6, 7, 8, 9, 10, 11].map((n) => `https://hubicon.co/img/images/interior${n}.jpg`);
+
+function showIconGallery() {
+  $("screen-title").textContent = "Inside the ICON";
+  $("screen-body").innerHTML =
+    `<div class="gallery">${ICON_PHOTOS.map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="The ICON, inside" loading="lazy" referrerpolicy="no-referrer"></a>`).join("")}</div>`;
+  $("screen-open").setAttribute("href", "https://hubicon.co/view");
+  $("screen").style.display = "flex";
 }
 
 main().catch((err) => {

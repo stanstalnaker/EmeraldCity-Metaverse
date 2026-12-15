@@ -51,6 +51,15 @@ export interface AgentReplyBody {
 
 export type RequestTarget = number | string;
 
+/**
+ * A private call between two people: ring, then the other accepts (both get a LiveKit token for a
+ * two-person room) or declines; either side hangs up.
+ */
+export type CallAction = "ring" | "accept" | "decline" | "hangup";
+export const CALL_ACTIONS: readonly CallAction[] = ["ring", "accept", "decline", "hangup"];
+/** The media room for a call between two HubIDs (same for both sides). */
+export const callRoom = (a: number, b: number) => `call:${Math.min(a, b)}-${Math.max(a, b)}`;
+
 export type ClientMessage =
   | { t: "join"; room: string }
   | { t: "leave"; room: string }
@@ -59,7 +68,10 @@ export type ClientMessage =
   /** Ask for a LiveKit token for a room you have joined. */
   | { t: "media"; room: string }
   | { t: "request"; to: RequestTarget; id: string; body: AgentRequestBody }
-  | { t: "reply"; to: number; id: string; body: AgentReplyBody };
+  | { t: "reply"; to: number; id: string; body: AgentReplyBody }
+  /** A private message to one person who is in a room with you (people only; agents take requests). */
+  | { t: "whisper"; to: number; text: string }
+  | { t: "call"; to: number; action: CallAction };
 
 export type ServerMessage =
   | { t: "welcome"; self: Actor }
@@ -72,6 +84,10 @@ export type ServerMessage =
   /** Delivered to the target of a request; `from` is the verified sender. */
   | { t: "request"; from: Actor; id: string; body: AgentRequestBody }
   | { t: "reply"; from: Actor; id: string; body: AgentReplyBody }
+  /** A private message: delivered to `to`, and echoed to the sender. `from` is the verified sender. */
+  | { t: "whisper"; from: Actor; to: number; text: string; at: number }
+  /** Call signalling; `from` is the verified sender, `room` the call's media room. */
+  | { t: "call"; from: Actor; action: CallAction; room: string }
   | { t: "error"; code: string; message: string; id?: string };
 
 /** Room naming: one room per property, one per 3D world, plus a global map room. */
@@ -96,6 +112,11 @@ export function parseClientMessage(raw: string): ClientMessage | null {
   if (typeof m !== "object" || m === null) return null;
   const o = m as Record<string, unknown>;
   if (o.t === "request" || o.t === "reply") return parseDirect(o, raw.length);
+  if (o.t === "whisper" || o.t === "call") {
+    if (typeof o.to !== "number" || !Number.isInteger(o.to) || o.to <= 0) return null;
+    if (o.t === "call") return CALL_ACTIONS.includes(o.action as CallAction) ? { t: "call", to: o.to, action: o.action as CallAction } : null;
+    return typeof o.text === "string" && o.text.trim().length > 0 && o.text.length <= MAX_SAY_LENGTH ? { t: "whisper", to: o.to, text: o.text } : null;
+  }
   if (typeof o.room !== "string" || o.room.length === 0 || o.room.length > 64) return null;
   switch (o.t) {
     case "media":

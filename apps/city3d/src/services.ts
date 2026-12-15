@@ -165,6 +165,8 @@ export function setupServices(o: {
   here: () => PersonHere[];
   /** Stand next to someone in this world. */
   goTo: (hubId: number) => boolean;
+  /** Open a private conversation with someone here. */
+  message?: (hubId: number) => void;
   /** Where member pages live (hubculture.city on beta). */
   siteUrl: string;
   gateUrl: string | null;
@@ -387,6 +389,7 @@ export function setupServices(o: {
       <span class="avatar${kind === "agent" ? " agent" : ""}">${picture ? `<img src="${esc(picture)}" alt="">` : esc(initials(name))}</span>
       <span class="who"><b>${esc(name)}</b><small>${kind === "agent" ? '<i class="ai">AI</i> ' : ""}${esc(note)}</small></span>
       ${canGo ? `<button class="btn mini" data-act="go">Go to</button>` : ""}
+      ${canGo && o.message && tab === "here" ? `<button class="btn mini" data-act="dm">Message</button>` : ""}
       ${mine ? `<button class="btn mini" data-act="brief">${briefOpen === id ? "Close" : "Brief"}</button>` : ""}
       ${kind === "human" ? `<button class="btn mini ven" data-act="ven">Send Ven</button>` : ""}
     </div>`;
@@ -414,6 +417,10 @@ export function setupServices(o: {
     if (!b || !row) return;
     const id = Number(row.dataset.id);
     if (b.dataset.act === "brief") return void openBrief(id);
+    if (b.dataset.act === "dm") {
+      show("people", false);
+      return void o.message?.(id);
+    }
     if (b.dataset.act === "go") {
       if (o.goTo(id)) show("people", false);
       else b.textContent = "Not here";
@@ -460,7 +467,17 @@ export function setupServices(o: {
 
   // Keep "here now" fresh while the panel is open.
   setInterval(() => open.has("people") && tab === "here" && renderPeople(), 2000);
-  return { refreshMe: loadMe };
+  // The count on the People button stays right with the panel closed too.
+  setInterval(() => ($("people-count").textContent = String(o.here().length)), 2000);
+  return {
+    refreshMe: loadMe,
+    /** Open the wallet's send form for someone (from their avatar card). */
+    sendVenTo(id: number, name: string) {
+      sendTo = { id, name };
+      show("wallet", true);
+      prepareSend();
+    },
+  };
 }
 
 function initials(name: string) {

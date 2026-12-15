@@ -12,7 +12,7 @@ import {
   type Scene,
   type UniversalCamera,
 } from "@babylonjs/core";
-import { deriveSigil, rooms, type Actor, type ClientMessage, type Position, type ServerMessage } from "@emerald-city/core";
+import { deriveSigil, rooms, type Actor, type CallAction, type ClientMessage, type Position, type ServerMessage } from "@emerald-city/core";
 import { mandalaTexture, sigilColour } from "./mandala-art";
 
 /**
@@ -35,6 +35,10 @@ export interface PeopleOptions {
   log: (line: string, kind?: "chat" | "system" | "zeke") => void;
   /** Voice couldn't start (e.g. the server has no voice set up): reset the Voice button. */
   onVoiceOff?: () => void;
+  /** A private message to or from us (`from` is the verified sender). */
+  onWhisper?: (from: Actor, to: number, text: string) => void;
+  /** Call signalling from someone; "connected" once our side of the call's audio is up, "ended" when it drops. */
+  onCall?: (from: Actor | null, action: CallAction | "connected" | "ended" | "failed", detail?: string) => void;
 }
 
 interface Avatar {
@@ -57,6 +61,7 @@ export class People {
   private pending = new Map<string, (text: string) => void>();
   private audioCtx: AudioContext | null = null;
   private voice: { disconnect: () => Promise<void> } | null = null;
+  private call: { room: string; disconnect: () => Promise<void> } | null = null;
   private retry = 1000;
   /** True from a dropped connection until the next welcome (to say "Disconnected" once per outage). */
   private outage = false;
@@ -78,6 +83,15 @@ export class People {
 
   get count() {
     return this.avatars.size;
+  }
+
+  get me(): Actor | null {
+    return this.self;
+  }
+
+  /** Who someone in this world is (for the card when you click their avatar). */
+  actor(hubId: number): Actor | null {
+    return this.avatars.get(hubId)?.actor ?? null;
   }
 
   /** Where everyone else in this world is now (for the map). */
@@ -182,7 +196,15 @@ export class People {
         break;
       }
       case "media":
-        void this.startVoice(m.url, m.token);
+        if (m.room.startsWith("call:")) void this.startCall(m.room, m.url, m.token);
+        else void this.startVoice(m.url, m.token);
+        break;
+      case "whisper":
+        this.o.onWhisper?.(m.from, m.to, m.text);
+        break;
+      case "call":
+        if (m.action === "hangup" || m.action === "decline") void this.endCall(false);
+        this.o.onCall?.(m.from, m.action);
         break;
       case "error":
         if (m.id && this.pending.has(m.id)) {
@@ -192,10 +214,14 @@ export class People {
         } else if (m.code === "not_in_room") {
           // Lost our room (e.g. after a reconnect): join again rather than show a cryptic error.
           this.send({ t: "join", room: this.room });
+        } else if (m.code === "call_ended" || (this.calling && ["unavailable", "media_unavailable", "bad_target"].includes(m.code))) {
+          this.calling = false;
+          this.o.onCall?.(null, "failed", m.code === "media_unavailable" ? "Calls aren't switched on in the city yet." : m.message);
         } else if (m.code === "media_unavailable") {
           this.o.log("Voice isn't switched on in the city yet. Text chat works: say something below.", "system");
           this.o.onVoiceOff?.();
-        } else if (m.code !== "rate_limited") this.o.log(`Server: ${m.message || m.code}`, "system");
+        } else if (m.code === "unavailable" || m.code === "bad_target") this.o.log(`Couldn't send that privately: ${m.message}.`, "system");
+        else if (m.code !== "rate_limited") this.o.log(`Server: ${m.message || m.code}`, "system");
         break;
     }
   }
@@ -207,15 +233,41 @@ export class People {
 
   /** Ask Zeke (the presence service "zeke"). */
   askZeke(text: string): Promise<string> {
+    return this.ask("zeke", text, "concierge");
+  }
+
+  /** Ask an agent (by HubID, or a named service) something; resolves with its reply. */
+  ask(to: number | string, text: string, intent = "chat"): Promise<string> {
     if (!this.connected) return Promise.resolve("You're not connected to the city right now.");
     const id = `z${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    const name = to === "zeke" ? "Zeke" : this.avatars.get(Number(to))?.actor.displayName ?? "The agent";
     return new Promise((resolve) => {
       this.pending.set(id, resolve);
-      this.send({ t: "request", to: "zeke", id, body: { text, intent: "concierge", room: this.room } });
+      this.send({ t: "request", to, id, body: { text, intent, room: this.room } });
       setTimeout(() => {
-        if (this.pending.delete(id)) resolve("Zeke didn't answer in time.");
+        if (this.pending.delete(id)) resolve(`${name} didn't answer in time.`);
       }, 30000);
     });
+  }
+
+  /** A private message to someone here (people only; the server checks you're in the same place). */
+  whisper(to: number, text: string) {
+    const t = text.trim().slice(0, 2000);
+    if (t) this.send({ t: "whisper", to, text: t });
+  }
+
+  /** True from ringing someone until they answer, decline or it fails. */
+  private calling = false;
+
+  /** Call signalling: ring someone, answer, decline or hang up. */
+  callAction(to: number, action: CallAction) {
+    this.calling = action === "ring";
+    if (action === "hangup" || action === "decline") void this.endCall(true);
+    this.send({ t: "call", to, action });
+  }
+
+  get inCall() {
+    return this.call !== null;
   }
 
   /** Ask for a LiveKit token for this world; the answer starts voice. */
@@ -373,6 +425,49 @@ export class People {
     }
   }
 
+  /** A private call: plain (not spatial) audio in a two-person LiveKit room. */
+  private async startCall(room: string, url: string, token: string) {
+    this.calling = false;
+    try {
+      const { Room, RoomEvent, Track } = await import("livekit-client");
+      await this.endCall(true);
+      const lk = new Room({ adaptiveStream: true, dynacast: true });
+      const els: HTMLMediaElement[] = [];
+      lk.on(RoomEvent.TrackSubscribed, (track) => {
+        if (track.kind !== Track.Kind.Audio) return;
+        const el = track.attach();
+        el.style.display = "none";
+        document.body.appendChild(el);
+        els.push(el);
+      });
+      lk.on(RoomEvent.Disconnected, () => {
+        if (this.call?.room !== room) return;
+        this.call = null;
+        els.forEach((e) => e.remove());
+        this.o.onCall?.(null, "ended");
+      });
+      await lk.connect(url, token);
+      await lk.localParticipant.setMicrophoneEnabled(true);
+      this.call = {
+        room,
+        disconnect: async () => {
+          els.forEach((e) => e.remove());
+          await lk.disconnect();
+        },
+      };
+      this.o.onCall?.(null, "connected");
+    } catch (e) {
+      this.o.onCall?.(null, "failed", e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  private async endCall(_local: boolean) {
+    const c = this.call;
+    this.call = null;
+    this.calling = false;
+    await c?.disconnect();
+  }
+
   async stopVoice() {
     await this.voice?.disconnect();
     this.voice = null;
@@ -425,7 +520,10 @@ function makeAvatar(scene: Scene, actor: Actor, tint?: Color3): TransformNode {
   const label = textPlane(scene, `${isAgent ? "AI · " : ""}${actor.displayName}`, isAgent ? "#0e6f7add" : "#000000aa", "#ffffff", 2.4);
   label.parent = root;
   label.position.y = 2.2;
-  for (const m of root.getChildMeshes()) m.isPickable = true;
+  for (const m of root.getChildMeshes()) {
+    m.isPickable = true;
+    m.metadata = { ...(m.metadata ?? {}), avatarOf: actor.hubId }; // click someone to message or call them
+  }
   void dressWithMandala(scene, root, actor, head, bm, !!actor.avatarUrl, !tint);
   return root;
 }
@@ -471,6 +569,7 @@ async function dressWithMandala(scene: Scene, root: TransformNode, actor: Actor,
     d.rotation.y = Math.PI; // face the front (+z) of the avatar
     d.material = mat;
     d.isPickable = true;
+    d.metadata = { avatarOf: actor.hubId };
     return d;
   };
   const isAgent = actor.kind === "agent";

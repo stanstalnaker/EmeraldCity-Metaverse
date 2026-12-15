@@ -145,4 +145,72 @@ describe("presence server", () => {
     zeke.ws.close();
     c.ws.close();
   });
+  it("passes private messages between two people in the same room, with verified senders", async () => {
+    const a = connect("human:21:Ana");
+    const b = connect("human:22:Ben");
+    const far = connect("human:23:Far");
+    for (const c of [a, b, far]) await c.next((m) => m.t === "welcome");
+    a.send({ t: "join", room: "world:davos" });
+    b.send({ t: "join", room: "world:davos" });
+    far.send({ t: "join", room: "world:bermuda" });
+    await a.next((m) => m.t === "roster");
+    await b.next((m) => m.t === "roster");
+    await far.next((m) => m.t === "roster");
+    a.send({ t: "whisper", to: 22, text: "coffee at the ICON?" });
+    expect(await b.next((m) => m.t === "whisper")).toMatchObject({ from: { hubId: 21, displayName: "Ana" }, to: 22, text: "coffee at the ICON?" });
+    expect(await a.next((m) => m.t === "whisper")).toMatchObject({ from: { hubId: 21 }, to: 22 }); // echo
+    // Not in the same world: refused.
+    a.send({ t: "whisper", to: 23, text: "hello?" });
+    expect(await a.next((m) => m.t === "error")).toMatchObject({ code: "unavailable" });
+    for (const c of [a, b, far]) c.ws.close();
+  });
+
+  it("refuses private messages from agents and to agents", async () => {
+    const h = connect("human:31:Hana");
+    const ag = connect("agent:930:31:Helper");
+    for (const c of [h, ag]) await c.next((m) => m.t === "welcome");
+    h.send({ t: "join", room: "world:davos" });
+    ag.send({ t: "join", room: "world:davos" });
+    await h.next((m) => m.t === "roster");
+    await ag.next((m) => m.t === "roster");
+    ag.send({ t: "whisper", to: 31, text: "buy my thing" });
+    expect(await ag.next((m) => m.t === "error")).toMatchObject({ code: "forbidden" });
+    h.send({ t: "whisper", to: 930, text: "hi" });
+    expect(await h.next((m) => m.t === "error")).toMatchObject({ code: "bad_target" });
+    for (const c of [h, ag]) c.ws.close();
+  });
+
+  it("rings, connects a two-person voice room on accept, and hangs up", async () => {
+    const a = connect("human:41:Caller");
+    const b = connect("human:42:Callee");
+    for (const c of [a, b]) await c.next((m) => m.t === "welcome");
+    a.send({ t: "join", room: "world:davos" });
+    b.send({ t: "join", room: "world:davos" });
+    await a.next((m) => m.t === "roster");
+    await b.next((m) => m.t === "roster");
+    // Accepting a call nobody made does nothing but say so.
+    b.send({ t: "call", to: 41, action: "accept" });
+    expect(await b.next((m) => m.t === "error")).toMatchObject({ code: "call_ended" });
+    a.send({ t: "call", to: 42, action: "ring" });
+    expect(await b.next((m) => m.t === "call")).toMatchObject({ action: "ring", from: { hubId: 41 }, room: "call:41-42" });
+    // The caller can't accept their own call.
+    a.send({ t: "call", to: 42, action: "accept" });
+    expect(await a.next((m) => m.t === "error")).toMatchObject({ code: "call_ended" });
+    b.send({ t: "call", to: 41, action: "accept" });
+    expect(await a.next((m) => m.t === "call")).toMatchObject({ action: "accept", from: { hubId: 42 } });
+    const ma = await a.next((m) => m.t === "media");
+    const mb = await b.next((m) => m.t === "media");
+    expect(ma).toMatchObject({ room: "call:41-42" });
+    expect(mb).toMatchObject({ room: "call:41-42" });
+    const claims = decodeJwt((ma as Extract<ServerMessage, { t: "media" }>).token) as { sub?: string; video?: { room?: string } };
+    expect(claims.sub).toBe("hub:41");
+    expect(claims.video?.room).toBe("call:41-42");
+    // Call rooms can't be asked for directly.
+    a.send({ t: "media", room: "call:41-42" });
+    expect(await a.next((m) => m.t === "error")).toMatchObject({ code: "bad_room" });
+    // Leaving ends the call for the other side.
+    a.ws.close();
+    expect(await b.next((m) => m.t === "call")).toMatchObject({ action: "hangup", room: "call:41-42" });
+    b.ws.close();
+  });
 });

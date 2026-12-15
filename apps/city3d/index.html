@@ -130,6 +130,8 @@
       #screen-body img { max-width: 100%; max-height: 100%; }
       #screen-body .empty { max-width: 520px; padding: 24px; line-height: 1.6; color: var(--muted); }
       #screen-body .empty b { color: var(--ink); }
+      #screen-body .gallery { align-self: stretch; width: 100%; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; padding: 8px; }
+      #screen-body .gallery img { width: 100%; height: 160px; object-fit: cover; border-radius: 6px; display: block; }
 
       /* Splash: shown until the world is ready */
       #splash { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; background:
@@ -187,6 +189,27 @@
       .avatar.agent { background: linear-gradient(135deg, var(--zeke), var(--zeke-blue)); color: #fff; }
       .ai { font-style: normal; font: 800 9.5px Montserrat, sans-serif; padding: 2px 5px; border-radius: 5px; background: rgba(18,149,162,.28); color: #8fe3ea; }
       .btn.mini { height: 30px; padding: 0 10px; font-size: 11.5px; border-radius: 8px; }
+      .btn.danger { background: #b3363b; border-color: transparent; color: #fff; }
+      /* Click someone: their card; then a private conversation (direct.ts) */
+      #avatar-card { position: fixed; z-index: 9; display: none; min-width: 200px; max-width: min(300px, calc(100vw - 16px)); padding: 12px 14px; }
+      #avatar-card.open { display: block; }
+      #avatar-card .who { font-size: 15px; display: flex; align-items: center; gap: 6px; }
+      #avatar-card .acts { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+      #dm { position: fixed; right: var(--gut); bottom: max(76px, calc(env(safe-area-inset-bottom) + 66px)); width: min(340px, calc(100vw - 32px)); max-height: min(60vh, 460px); display: none; flex-direction: column; z-index: 8; padding: 10px; gap: 8px; }
+      #dm.open { display: flex; }
+      #dm .dm-head { display: flex; align-items: center; gap: 6px; }
+      #dm .dm-who { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      #dm .dm-status { font-size: 11.5px; color: #8fe3ea; }
+      #dm .dm-log { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 5px; min-height: 80px; }
+      #dm .msg { align-self: flex-start; max-width: 85%; padding: 6px 10px; border-radius: 11px; background: rgba(255,255,255,.07); font-size: 13px; overflow-wrap: anywhere; }
+      #dm .msg small { display: block; font-size: 10.5px; color: var(--muted); }
+      #dm .msg.mine { align-self: flex-end; background: rgba(15,158,112,.35); }
+      #dm .dm-form { display: flex; gap: 6px; }
+      #dm .dm-form input { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line); background: rgba(255,255,255,.04); color: inherit; outline: none; }
+      #dm .small { font-size: 12px; }
+      #dm-toast { position: fixed; top: 76px; left: 50%; transform: translateX(-50%); z-index: 10; display: none; align-items: center; gap: 8px; padding: 10px 12px; max-width: calc(100vw - 32px); }
+      #dm-toast.open { display: flex; }
+      #dm-toast span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
       .btn.ven { border-color: rgba(96,191,147,.45); color: var(--ven); }
       .btn.wide { width: 100%; justify-content: center; }
       .btn .count { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: rgba(0,165,143,.25); color: var(--emerald-hi); font-size: 11px; display: inline-grid; place-items: center; }
