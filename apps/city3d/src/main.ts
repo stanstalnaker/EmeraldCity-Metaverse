@@ -5,6 +5,7 @@
  *
  * ?world=davos|bermuda  other worlds (default Emerald City) · ?look=legacy  flat legacy lighting for comparison · ?renderer=webgl  force WebGL2 · ?shot  no HUD
  * ?off=ssao,shadows,detail  switch individual effects off (debugging) · ?fly&pos=x,y,z&yaw=&pitch=  camera
+ * ?mood=day|golden|night  time of day (T cycles) · ?intro  replay the arrival flight · ?skip_intro  skip it
  */
 import { Ray, Scene, Tools, UniversalCamera, Vector3, type AbstractMesh } from "@babylonjs/core";
 import type { Portal, ScreenContent, WorldManifest } from "@emerald-city/world";
@@ -25,7 +26,8 @@ import { setupInteractions } from "./interactions";
 import { MAP_STOPS, setupHud } from "./hud";
 import { setupMap, type MapMarker } from "./map";
 import { createEngine } from "./engine";
-import { setupLegacyLook, setupRealism } from "./realism";
+import { MOODS, setupLegacyLook, setupRealism, type Mood } from "./realism";
+import { flyIn, placeCard, PLACE_BLURBS, wantsFlight } from "./arrival";
 import { WorldStreamer } from "./streaming";
 import { crossesPortal, setupMovement } from "./movement";
 import { setButton, setMember, setupUi, splash } from "./ui";
@@ -113,6 +115,20 @@ async function main() {
   }
   if (world.environment?.style === "alpine") scene.fogColor.set(0.7, 0.8, 0.92);
 
+  // Time of day: Day, Golden hour, Emerald night (T, Settings, ?mood=). Remembered on this device.
+  const store = (k: string, v?: string) => {
+    try {
+      if (v === undefined) return localStorage.getItem(k);
+      localStorage.setItem(k, v);
+    } catch {
+      /* private browsing: just don't remember */
+    }
+    return null;
+  };
+  const isMood = (m: string | null): m is Mood => MOODS.some((x) => x.id === m);
+  let mood: Mood = isMood(params.get("mood")) ? (params.get("mood") as Mood) : isMood(store("ec.mood")) ? (store("ec.mood") as Mood) : "day";
+  if (look.setMood && mood !== "day") look.setMood(mood);
+
   // Emerald City's deluxe glass villas (in place of the 2017 type-4 houses).
   if (world.villas?.length) look.adopt(buildVillas(scene, world.villas));
   let mapTown: OsmTown | null = null;
@@ -143,9 +159,8 @@ async function main() {
     if (world.terrain) scene.gravity = Vector3.Zero();
   }
 
-  const interactions = setupInteractions(scene, camera, world, assetBase, () => streamer.update(camera.position), {
-    mode: scene.fogMode, density: scene.fogDensity, color: scene.fogColor.clone(),
-  });
+  const fogBase = { mode: scene.fogMode, density: scene.fogDensity, color: scene.fogColor.clone() };
+  const interactions = setupInteractions(scene, camera, world, assetBase, () => streamer.update(camera.position), fogBase);
 
   // Live screens in the world (images, video, YouTube stills, title cards). The beta site serves zone
   // content and proxies media; without it (local dev) screens show title cards.
@@ -263,6 +278,35 @@ async function main() {
     mover.sync();
     streamer.update(camera.position);
   };
+  // "You're at …" when you reach one of the city's places.
+  const card = placeCard(
+    worldSlug === "emerald-city"
+      ? MAP_STOPS.map((st) => ({ label: st.label, blurb: PLACE_BLURBS[st.label], x: st.pos[0], z: st.pos[2] }))
+      : world.teleports.filter((t) => t.group === "kiosk").map((t) => ({ label: t.label, x: t.position.x, z: t.position.z })),
+    () => camera.position,
+  );
+  const moodButtons = document.querySelectorAll<HTMLButtonElement>("#mood-seg button");
+  const showMood = () => moodButtons.forEach((b) => b.classList.toggle("on", b.dataset.mood === mood));
+  const setMood = (m: Mood, announce = true) => {
+    if (!look.setMood) return;
+    mood = m;
+    look.setMood(m);
+    // The underwater effect hands the haze back to this when you surface.
+    fogBase.color.copyFrom(scene.fogColor);
+    fogBase.density = scene.fogDensity;
+    store("ec.mood", m);
+    showMood();
+    if (announce) card.show("Time of day", MOODS.find((x) => x.id === m)!.label);
+  };
+  if (look.setMood) {
+    showMood();
+    moodButtons.forEach((b) => (b.onclick = () => setMood(b.dataset.mood as Mood)));
+    window.addEventListener("keydown", (e) => {
+      const t = e.target as HTMLElement | null;
+      if ((t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "t" || e.key === "T") setMood(MOODS[(MOODS.findIndex((x) => x.id === mood) + 1) % MOODS.length]!.id);
+    });
+  } else document.getElementById("mood-seg")?.closest(".row")?.remove();
   // Local development: a handle for scripted checks (screenshots from set viewpoints).
   if (import.meta.env.DEV) Object.assign(window, { __city: { scene, camera, goTo } });
   // Services: People, Wallet (Ven), Profile, through the beta gate's member API.
@@ -422,6 +466,22 @@ async function main() {
     ...(trySplat ? [{ url: trySplat, label: "Test capture", position: camera.position.add(camera.getDirection(Vector3.Forward()).scale(6)).asArray() as [number, number, number] }] : []),
   ]).then((n) => look.adopt(n));
   intro.done();
+  // Arrive the first time by air, in from the sea over the city (after the Bevy client).
+  let seen = false;
+  try {
+    seen = sessionStorage.getItem("ec.arrived") === "1";
+    sessionStorage.setItem("ec.arrived", "1");
+  } catch {
+    /* no storage: fly every time */
+  }
+  if (wantsFlight(params, worldSlug, seen)) {
+    mover.setPaused(true);
+    void flyIn(scene, camera, canvas, { pos: camera.position.clone(), yaw: camera.rotation.y }).then(async () => {
+      // The plaza may have streamed out behind the flight: have its floor back before standing on it.
+      await streamer.preload(camera.position);
+      mover.setPaused(false);
+    });
+  }
   await startPeople(scene, camera, world, worldSlug);
   readyAt = performance.now() - t0;
   if (params.has("perf") || params.has("bench")) {

@@ -138,6 +138,20 @@
           radial-gradient(1100px 700px at 75% -10%, rgba(18,58,107,.55), transparent 60%), radial-gradient(900px 600px at -10% 110%, rgba(11,93,59,.5), transparent 60%), var(--night);
         transition: opacity .8s ease, visibility .8s; text-align: center; padding: 24px; }
       #splash.gone { opacity: 0; visibility: hidden; }
+      /* Arrival flight title (after the Bevy client) and the "You're at" card. */
+      #arrival { position: fixed; inset: 0; z-index: 30; display: none; place-items: center; text-align: center; pointer-events: none;
+        background: radial-gradient(ellipse at center, rgba(3,10,24,.45), rgba(3,10,24,0) 70%); text-shadow: 0 2px 24px rgba(0,0,0,.55); }
+      #arrival.on { display: grid; }
+      #arrival .kicker { letter-spacing: .32em; }
+      #arrival h1 { margin: 10px 0 8px; font: 800 clamp(34px, 7vw, 76px)/1 Montserrat, sans-serif; letter-spacing: .2em; text-transform: uppercase; }
+      #arrival h1 span { display: block; color: var(--emerald-hi); }
+      #arrival p { margin: 0; color: #dbe7f2; }
+      #arrival small { display: block; margin-top: 26px; color: var(--muted); font-size: 12px; letter-spacing: .08em; }
+      #place-card { position: fixed; left: 50%; top: 84px; z-index: 12; transform: translate(-50%, -8px); opacity: 0; pointer-events: none;
+        padding: 10px 18px; text-align: center; max-width: min(420px, calc(100vw - 32px)); transition: opacity .5s, transform .5s; }
+      #place-card.on { opacity: 1; transform: translate(-50%, 0); }
+      #place-card b { display: block; font: 700 17px/1.25 Montserrat, sans-serif; margin-top: 2px; }
+      #place-card small { display: block; color: var(--muted); margin-top: 3px; }
       #splash .gem { width: 76px; height: 76px; animation: float 3.2s ease-in-out infinite; filter: drop-shadow(0 10px 30px rgba(0,165,143,.35)); }
       @keyframes float { 50% { transform: translateY(-6px) rotate(4deg); } }
       #splash h1 { margin: 18px 0 6px; font: 800 clamp(26px, 5vw, 44px)/1.05 Montserrat, sans-serif; letter-spacing: .16em; text-transform: uppercase; }
@@ -299,16 +313,19 @@
     </div>
 
     <div class="glass" id="loading" style="display:none"></div>
+    <div id="arrival"><div><div class="kicker">Hub Culture presents</div><h1>Emerald <span>City</span></h1><p>A virtual city for our global community</p><small>Press any key or click to enter</small></div></div>
+    <div class="glass hair" id="place-card" role="status" aria-live="polite"></div>
     <div id="chat"><div id="chat-log"></div>
       <form id="chat-form" class="glass"><button type="button" class="btn" id="chat-mode" title="Switch between everyone here and Zeke">Everyone here</button><input id="chat-input" maxlength="2000" autocomplete="off" placeholder="Say something to everyone here…" /><button class="btn primary icon" title="Send" aria-label="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12l16-8-6 16-2-6-8-2z" /></svg></button></form></div>
     <div class="glass" id="help">
-      <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move</span><span><kbd>Shift</kbd> run</span><span><kbd>Space</kbd> jump</span><span><kbd>F</kbd> fly</span><span>drag to look</span><span><kbd>M</kbd> map</span><span>walk through a portal to travel</span>
+      <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move</span><span><kbd>Shift</kbd> run</span><span><kbd>Space</kbd> jump</span><span><kbd>F</kbd> fly</span><span>drag to look</span><span><kbd>M</kbd> map</span><span><kbd>T</kbd> time of day</span><span>walk through a portal to travel</span>
     </div>
 
     <div class="pop glass hair" id="worlds"><div class="kicker">The archipelago</div><h3>Worlds</h3><div id="worlds-list"></div></div>
     <div class="pop glass hair" id="goto"><div class="kicker">In this world</div><h3>Go to</h3><div id="goto-list"></div></div>
     <div class="pop glass hair" id="settings"><div class="kicker">This device</div><h3>Settings</h3>
       <div class="row"><span>Quality</span><span class="seg" id="quality-seg"><button data-q="low">Low</button><button data-q="medium">Medium</button><button data-q="high">High</button></span></div>
+      <div class="row"><span>Time of day <kbd>T</kbd></span><span class="seg" id="mood-seg"><button data-mood="day">Day</button><button data-mood="golden">Golden</button><button data-mood="night">Night</button></span></div>
       <div class="row"><span>Lighting</span><button class="btn" id="look" title="Compare with the legacy look">Legacy look</button></div>
       <div class="row"><span>Frame rate</span><span id="stats"></span></div>
       <div class="row"><span>Sign out of beta</span><a class="btn" id="signout" href="#">Sign out</a></div>

@@ -28,6 +28,8 @@ export interface Mover {
   setStick(x: number, y: number): void;
   /** After a teleport: put the body under the camera and stop. */
   sync(): void;
+  /** Hand the camera to something else (the arrival flight): no walking, gravity or onMove. */
+  setPaused(on: boolean): void;
 }
 
 export const SPEED = { walk: 5, run: 12, fly: 28, flyFast: 90, turn: 1.9, jump: 5.6, gravity: 22, glide: 9 };
@@ -73,6 +75,7 @@ export function setupMovement(
   let grounded = false;
   let target: Vector3 | null = null;
   let targetSince = 0;
+  let paused = false;
   let lastProgress = 0;
   const stick = { x: 0, y: 0 };
 
@@ -120,7 +123,7 @@ export function setupMovement(
 
   scene.onBeforeRenderObservable.add(() => {
     const dt = Math.min(scene.getEngine().getDeltaTime() / 1000, 0.1);
-    if (dt <= 0) return;
+    if (dt <= 0 || paused) return;
     // Someone else moved the camera (teleport, map, Go to): follow it.
     if (Vector3.DistanceSquared(feetOf(camera.position), body.position) > 0.25) {
       body.position.copyFrom(feetOf(camera.position));
@@ -218,7 +221,7 @@ export function setupMovement(
 
   scene.onAfterRenderObservable.add(() => {
     const now = camera.position;
-    if (!now.equalsWithEpsilon(prev, 1e-4)) for (const fn of listeners) fn(prev, now);
+    if (!paused && !now.equalsWithEpsilon(prev, 1e-4)) for (const fn of listeners) fn(prev, now);
     prev.copyFrom(now);
   });
 
@@ -246,6 +249,11 @@ export function setupMovement(
       vel.setAll(0);
       vy = 0;
       target = null;
+    },
+    setPaused(on) {
+      paused = on;
+      down.clear();
+      this.sync();
     },
   };
 }

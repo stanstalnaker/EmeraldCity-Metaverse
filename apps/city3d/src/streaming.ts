@@ -13,7 +13,7 @@ export interface StreamEvents {
  */
 export class WorldStreamer {
   private readonly loaded = new Map<string, AssetContainer>();
-  private readonly loading = new Set<string>();
+  private readonly loading = new Map<string, Promise<void>>();
 
   constructor(
     private readonly scene: Scene,
@@ -47,9 +47,15 @@ export class WorldStreamer {
     await Promise.all(near.map((m) => this.load(m)));
   }
 
-  private async load(m: WorldModel): Promise<void> {
-    if (this.loaded.has(m.id) || this.loading.has(m.id)) return;
-    this.loading.add(m.id);
+  /** Load a model; a model already on its way resolves when it arrives. */
+  private load(m: WorldModel): Promise<void> {
+    if (this.loaded.has(m.id)) return Promise.resolve();
+    const pending = this.loading.get(m.id) ?? this.fetch(m);
+    this.loading.set(m.id, pending);
+    return pending;
+  }
+
+  private async fetch(m: WorldModel): Promise<void> {
     try {
       const glb = this.format === "all" || (this.format === "auto" && !!m.glb);
       const url = glb ? `${this.glbBase}${m.file.replace(/\.babylon$/, ".glb")}` : `${this.assetBase}${m.file}`;
