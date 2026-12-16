@@ -267,7 +267,7 @@ export function setupRealism(scene: Scene, camera: Camera, engineKind: "webgpu" 
     // The 2017 houses' glass (PBRMetallicRoughness) is exported opaque; the legacy client made it
     // see-through on load (demo3t.js, alpha 0.5). Without that the houses read as closed shells.
     if (m instanceof PBRMetallicRoughnessMaterial && !upgraded.has(m)) {
-      if (/glass/i.test(m.name)) {
+      if (/^house_type_3_glass$/.test(m.name)) {
         m.baseColor = new Color3(0.22, 0.3, 0.32);
         m.alpha = 0.35;
         m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
@@ -276,6 +276,17 @@ export function setupRealism(scene: Scene, camera: Camera, engineKind: "webgpu" 
         m.backFaceCulling = false;
         glass.set(m, m.emissiveColor.clone());
         lightWindows(m);
+      } else if (m.alpha < 1) {
+        m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+        m.backFaceCulling = false;
+      } else if (/grass|lawn/i.test(m.name) && !m.baseTexture) {
+        // Lawns in these models were neon (0.28, 0.59, 0.2) beside the turf of the island: match it.
+        m.baseColor = new Color3(0.24, 0.42, 0.12);
+        m.baseTexture = turf();
+        m.roughness = 0.95;
+        m.metallic = 0; // this material type defaults to fully metallic, which reads as dark
+      } else if (!m.baseTexture) {
+        m.baseColor = realisticAlbedo(m.baseColor);
       }
       upgraded.set(m, m);
       return m;

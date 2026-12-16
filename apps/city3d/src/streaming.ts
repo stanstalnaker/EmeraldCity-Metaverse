@@ -43,7 +43,9 @@ export class WorldStreamer {
 
   /** Load everything near a point and wait (used for the initial spawn). */
   async preload(at: Vector3): Promise<void> {
-    const near = this.world.models.filter((m) => !m.anchor || m.radius === null || Math.hypot(at.x - m.anchor.x, at.y - m.anchor.y, at.z - m.anchor.z) <= m.radius);
+    // Everything that would be kept here, not only what would start loading: a teleport to the edge of
+    // a model's range (the Lotus, 567 m from City Hall's anchor) must still find its floor.
+    const near = this.world.models.filter((m) => !m.anchor || m.radius === null || Math.hypot(at.x - m.anchor.x, at.y - m.anchor.y, at.z - m.anchor.z) <= m.radius * this.hysteresis);
     await Promise.all(near.map((m) => this.load(m)));
   }
 

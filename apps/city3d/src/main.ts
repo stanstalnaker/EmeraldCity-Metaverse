@@ -33,6 +33,7 @@ import { crossesPortal, EYE, setupMovement } from "./movement";
 import { setButton, setMember, setupUi, splash } from "./ui";
 import { MemberApi, setupServices } from "./services";
 import { setupDirect, type Direct } from "./direct";
+import { applyLegacyFixups } from "./legacy-fixups";
 
 const params = new URLSearchParams(location.search);
 const WORLDS: Record<string, { load: () => Promise<{ default: unknown }>; heights?: string; town?: string }> = {
@@ -189,6 +190,7 @@ async function main() {
         // The 2017 houses' glazing has no door: let people step through it into the house.
         if (/^house_type_3_glass$/.test(mesh.material?.name ?? "")) mesh.checkCollisions = false;
       }
+      applyLegacyFixups(container.meshes); // before look.adopt: realism copies their alpha
       look.adopt(container.meshes);
       interactions.adopt(container.meshes);
       liveScreens?.adopt(container.meshes, screens); // after look.adopt, so the realism pass leaves screen materials alone
@@ -291,12 +293,38 @@ async function main() {
     await streamer.preload(camera.position);
     if (n !== arrivals) return; // a newer teleport took over
     const hit = scene.pickWithRay(new Ray(new Vector3(at.x, at.y + 1.2, at.z), Vector3.Down(), 8), (m) => m.checkCollisions && m.isEnabled() && m.name !== "player-body" && !m.name.startsWith("portal-"));
-    const floor = hit?.pickedPoint?.y ?? landscape?.surfaceAt(at.x, at.z) ?? landscape?.groundAt(at.x, at.z) ?? at.y;
-    camera.position.set(at.x, floor + EYE, at.z);
+    let x = at.x, z = at.z;
+    // Davos: a stop can fall inside an OpenStreetMap building (a station hall, a museum). Step out
+    // to the nearest open ground, searching rings outward.
+    // A roof overhead, looking down from above (an upward ray would also catch walls sunk into slopes).
+    const indoors = (px: number, pz: number, y: number) =>
+      !!scene.pickWithRay(new Ray(new Vector3(px, y + 60, pz), Vector3.Down(), 59), (m) => m.checkCollisions && m.name.startsWith("town-"))?.hit;
+    const groundY = (px: number, pz: number) => landscape?.surfaceAt(px, pz) ?? landscape?.groundAt(px, pz) ?? at.y;
+    if (world.osm && indoors(x, z, groundY(x, z)))
+      search: for (let r = 4; r <= 40; r += 4)
+        for (let k = 0; k < 12; k++) {
+          const px = at.x + Math.sin((k / 12) * Math.PI * 2) * r, pz = at.z + Math.cos((k / 12) * Math.PI * 2) * r;
+          if (!indoors(px, pz, groundY(px, pz))) {
+            // A few metres more, if that is open too, so the building is in view rather than in your face.
+            const s = (r + 10) / r, fx = at.x + (px - at.x) * s, fz = at.z + (pz - at.z) * s;
+            const far = !indoors(fx, fz, groundY(fx, fz));
+            x = far ? fx : px;
+            z = far ? fz : pz;
+            // Face the place you came for.
+            camera.rotation.y = Math.atan2(at.x - x, at.z - z);
+            break search;
+          }
+        }
+    const moved = x !== at.x || z !== at.z;
+    const floor = moved ? groundY(x, z) : (hit?.pickedPoint?.y ?? groundY(x, z));
+    camera.position.set(x, floor + EYE, z);
     mover.setPaused(false);
   };
   // Places to go in this world: arrival kiosk destinations and property entrances.
   const goTo = (pos: Vector3, yaw?: number) => void arrive(pos, yaw);
+  // The spawn heights in the legacy data are camera heights: stand on the real floor from the start,
+  // instead of dropping 2-5 m as the world appears.
+  if (!params.has("pos")) void arrive(new Vector3(spawn.position.x, spawn.position.y, spawn.position.z));
   // "You're at …" when you reach one of the city's places.
   const card = placeCard(
     worldSlug === "emerald-city"
@@ -490,11 +518,10 @@ async function main() {
   }
   if (wantsFlight(params, worldSlug, seen)) {
     mover.setPaused(true);
-    void flyIn(scene, camera, canvas, { pos: camera.position.clone(), yaw: camera.rotation.y }).then(async () => {
-      // The plaza may have streamed out behind the flight: have its floor back before standing on it.
-      await streamer.preload(camera.position);
-      mover.setPaused(false);
-    });
+    arrivals++; // the flight owns the camera now: drop the pending spawn snap
+    const land = { pos: new Vector3(spawn.position.x, spawn.position.y, spawn.position.z), yaw: camera.rotation.y };
+    // The plaza may have streamed out behind the flight: arrive() has its floor back before standing on it.
+    void flyIn(scene, camera, canvas, { pos: land.pos.clone(), yaw: land.yaw }).then(() => arrive(land.pos));
   }
   await startPeople(scene, camera, world, worldSlug);
   readyAt = performance.now() - t0;
