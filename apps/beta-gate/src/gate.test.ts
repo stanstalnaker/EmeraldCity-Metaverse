@@ -136,6 +136,15 @@ describe("gate", () => {
     expect(odd.headers.get("set-cookie")).not.toContain("<script>");
   });
 
+  it("lets a stale form from the gate's own page sign in, but not one posted from another site", async () => {
+    const post = (headers: Record<string, string>) =>
+      fetch(`${base}/_gate/login`, { method: "POST", redirect: "manual", headers: { "Content-Type": "application/x-www-form-urlencoded", ...headers }, body: "email=tester%40hub.test&password=pw&csrf=stale" });
+    expect((await post({ Origin: "https://beta.hubculture.city", "Sec-Fetch-Site": "same-origin" })).status).toBe(303);
+    expect((await post({ Origin: "https://evil.example", "Sec-Fetch-Site": "cross-site" })).status).toBe(400);
+    expect((await post({ Origin: "https://beta.hubculture.city", "Sec-Fetch-Site": "cross-site" })).status).toBe(400);
+    expect((await post({ Origin: "null" })).status).toBe(400);
+  });
+
   it("refuses a sign-in without the form's own token, and signs out everywhere", async () => {
     const forged = await fetch(`${base}/_gate/login`, { method: "POST", redirect: "manual", headers: { "Content-Type": "application/x-www-form-urlencoded" }, body: "email=tester%40hub.test&password=pw&csrf=x" });
     expect(forged.status).toBe(400);

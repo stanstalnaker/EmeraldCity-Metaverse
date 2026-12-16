@@ -150,7 +150,13 @@ export function startGate(o: GateOptions) {
         const again = (error: string, status = 401) =>
           html(res, status, loginPage({ next, csrf: fresh, email, error }), { "Set-Cookie": csrfCookie(fresh) });
         const expected = cookies[CSRF_COOKIE] ?? "";
-        if (!csrf || csrf.length !== expected.length || !timingSafeEqual(Buffer.from(csrf), Buffer.from(expected))) return again("Your sign-in form expired. Please try again.", 400);
+        const tokenOk = !!csrf && csrf.length === expected.length && timingSafeEqual(Buffer.from(csrf), Buffer.from(expected));
+        // A form left open past its cookie, or opened before a deploy, has a stale token. Browsers say
+        // where a POST came from: accept it when that is the gate's own page, refuse other sites.
+        const origin = String(req.headers.origin ?? "");
+        const fetchSite = String(req.headers["sec-fetch-site"] ?? "");
+        const sameOrigin = origin === o.loginOrigin && (fetchSite === "" || fetchSite === "same-origin");
+        if (!tokenOk && !sameOrigin) return again("Your sign-in form expired. Please try again.", 400);
         const ip = String(req.headers["x-forwarded-for"] ?? req.socket.remoteAddress ?? "").split(",")[0]!.trim();
         if (limited(ip)) return again("Too many attempts. Please wait a few minutes.", 429);
         let token: string;
