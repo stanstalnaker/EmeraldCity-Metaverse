@@ -46,7 +46,8 @@ export function setupInteractions(
   camera: UniversalCamera,
   world: WorldManifest,
   assetBase: string,
-  onTeleport: () => void,
+  /** Arrive at a kiosk or lift destination (its floor; main.ts finds the floor and waits for the building). */
+  onTeleport: (at: Vector3, yaw: number | undefined, id: string) => void,
   baseFog: { mode: number; density: number; color: Color3 },
 ): Interactions {
   // Lift buttons and arrival kiosk: instant teleports (legacy TELEPORT_COORDS, D:1083-1191).
@@ -131,8 +132,7 @@ export function setupInteractions(
       const n = mesh.name;
       const t = teleports.get(n);
       if (t) {
-        camera.position.set(t.position.x, t.position.y, t.position.z);
-        onTeleport();
+        onTeleport(new Vector3(t.position.x, t.position.y, t.position.z), t.rotationY || undefined, t.id);
         return true;
       }
       if (n in MAGAZINE_PAGES) {

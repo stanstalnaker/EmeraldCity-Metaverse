@@ -29,7 +29,7 @@ import { createEngine } from "./engine";
 import { MOODS, setupLegacyLook, setupRealism, type Mood } from "./realism";
 import { flyIn, placeCard, PLACE_BLURBS, wantsFlight } from "./arrival";
 import { WorldStreamer } from "./streaming";
-import { crossesPortal, setupMovement } from "./movement";
+import { crossesPortal, EYE, setupMovement } from "./movement";
 import { setButton, setMember, setupUi, splash } from "./ui";
 import { MemberApi, setupServices } from "./services";
 import { setupDirect, type Direct } from "./direct";
@@ -160,7 +160,11 @@ async function main() {
   }
 
   const fogBase = { mode: scene.fogMode, density: scene.fogDensity, color: scene.fogColor.clone() };
-  const interactions = setupInteractions(scene, camera, world, assetBase, () => streamer.update(camera.position), fogBase);
+  const interactions = setupInteractions(scene, camera, world, assetBase, (at, yaw) => {
+    // The kiosk's destinations carry no facing; the map's matching stop does.
+    const stop = MAP_STOPS.find((st) => Math.hypot(st.pos[0] - at.x, st.pos[2] - at.z) < 3);
+    void arrive(at, yaw ?? (worldSlug === "emerald-city" ? stop?.yaw : undefined));
+  }, fogBase);
 
   // Live screens in the world (images, video, YouTube stills, title cards). The beta site serves zone
   // content and proxies media; without it (local dev) screens show title cards.
@@ -182,6 +186,8 @@ async function main() {
         if (mesh.getTotalVertices() === 0) continue;
         mesh.checkCollisions = true;
         if (/collider|collision/i.test(mesh.name)) mesh.isVisible = false;
+        // The 2017 houses' glazing has no door: let people step through it into the house.
+        if (/^house_type_3_glass$/.test(mesh.material?.name ?? "")) mesh.checkCollisions = false;
       }
       look.adopt(container.meshes);
       interactions.adopt(container.meshes);
@@ -271,13 +277,26 @@ async function main() {
     showRipple(e.clientX, e.clientY);
   });
 
-  // Places to go in this world: arrival kiosk destinations and property entrances.
-  const goTo = (pos: Vector3, yaw?: number) => {
-    camera.position.copyFrom(pos.add(new Vector3(0, 1.7, 0)));
+  /**
+   * Teleport to a place given by its floor (kiosk, lifts, map, Go to). The building there may not be
+   * loaded yet, so hold still until it is, then stand on the floor actually under that spot: never
+   * inside or under it (destinations from the legacy data aren't always exactly on the floor).
+   */
+  let arrivals = 0;
+  const arrive = async (at: Vector3, yaw?: number) => {
+    const n = ++arrivals;
+    camera.position.set(at.x, at.y + EYE, at.z);
     if (yaw !== undefined) camera.rotation.y = yaw;
-    mover.sync();
-    streamer.update(camera.position);
+    mover.setPaused(true);
+    await streamer.preload(camera.position);
+    if (n !== arrivals) return; // a newer teleport took over
+    const hit = scene.pickWithRay(new Ray(new Vector3(at.x, at.y + 1.2, at.z), Vector3.Down(), 8), (m) => m.checkCollisions && m.isEnabled() && m.name !== "player-body" && !m.name.startsWith("portal-"));
+    const floor = hit?.pickedPoint?.y ?? landscape?.surfaceAt(at.x, at.z) ?? landscape?.groundAt(at.x, at.z) ?? at.y;
+    camera.position.set(at.x, floor + EYE, at.z);
+    mover.setPaused(false);
   };
+  // Places to go in this world: arrival kiosk destinations and property entrances.
+  const goTo = (pos: Vector3, yaw?: number) => void arrive(pos, yaw);
   // "You're at …" when you reach one of the city's places.
   const card = placeCard(
     worldSlug === "emerald-city"
@@ -364,12 +383,7 @@ async function main() {
       ...(world.portals ?? []).map((p) => ({ label: `Portal to ${p.label}`, x: p.position[0], z: p.position[2], kind: "portal" as const, go: toPortal(p) })),
     ];
     if (worldSlug === "emerald-city") {
-      markers.push(...MAP_STOPS.map((st) => ({ label: st.label, x: st.pos[0], z: st.pos[2], kind: "stop" as const, icon: ui(`map_icons/${st.icon}_icon.png`), go: () => {
-        camera.position.set(...st.pos);
-        camera.rotation.y = st.yaw;
-        mover.sync();
-        streamer.update(camera.position);
-      } })));
+      markers.push(...MAP_STOPS.map((st) => ({ label: st.label, x: st.pos[0], z: st.pos[2], kind: "stop" as const, icon: ui(`map_icons/${st.icon}_icon.png`), go: () => goTo(new Vector3(...st.pos), st.yaw) })));
       for (const [id, sp] of Object.entries(world.spawns)) {
         if (/^\d+$/.test(id)) markers.push({ label: propertyLabel(id), x: sp.position.x, z: sp.position.z, kind: "property", go: stand(sp.position.x, sp.position.y, sp.position.z, sp.rotationY) });
       }

@@ -19,6 +19,7 @@ import {
   Mesh,
   MeshBuilder,
   PBRMaterial,
+  PBRMetallicRoughnessMaterial,
   ReflectionProbe,
   Scene,
   SSAO2RenderingPipeline,
@@ -169,7 +170,7 @@ export function setupRealism(scene: Scene, camera: Camera, engineKind: "webgpu" 
     return nightDome;
   };
   // Windows and glass light up at night.
-  const glass = new Map<PBRMaterial, Color3>(); // material → its own emissive colour
+  const glass = new Map<{ emissiveColor: Color3 }, Color3>(); // material → its own emissive colour
   // Legacy models bring their own lights (default hemispherics, a sun, a spot) that light the city
   // whatever the hour: they follow the time of day too.
   const strays = new Map<Light, number>(); // light → its own intensity
@@ -188,7 +189,7 @@ export function setupRealism(scene: Scene, camera: Camera, engineKind: "webgpu" 
   // The legacy lawns carry a built-in green glow; by moonlight it must mostly go.
   const lawns = new Map<PBRMaterial, Color3>();
   let isNight = false;
-  const lightWindows = (m: PBRMaterial) => {
+  const lightWindows = (m: { emissiveColor: Color3 }) => {
     const own = glass.get(m)!;
     if (isNight) m.emissiveColor.set(Math.max(own.r, NIGHT_WINDOW.r), Math.max(own.g, NIGHT_WINDOW.g), Math.max(own.b, NIGHT_WINDOW.b));
     else m.emissiveColor.copyFrom(own);
@@ -248,6 +249,22 @@ export function setupRealism(scene: Scene, camera: Camera, engineKind: "webgpu" 
         m.albedoColor = realisticAlbedo(m.albedoColor.toGammaSpace()).toLinearSpace();
       }
       if (/glass|window/i.test(m.name)) {
+        glass.set(m, m.emissiveColor.clone());
+        lightWindows(m);
+      }
+      upgraded.set(m, m);
+      return m;
+    }
+    // The 2017 houses' glass (PBRMetallicRoughness) is exported opaque; the legacy client made it
+    // see-through on load (demo3t.js, alpha 0.5). Without that the houses read as closed shells.
+    if (m instanceof PBRMetallicRoughnessMaterial && !upgraded.has(m)) {
+      if (/glass/i.test(m.name)) {
+        m.baseColor = new Color3(0.22, 0.3, 0.32);
+        m.alpha = 0.35;
+        m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+        m.roughness = 0.05;
+        m.metallic = 0.1;
+        m.backFaceCulling = false;
         glass.set(m, m.emissiveColor.clone());
         lightWindows(m);
       }
