@@ -110,6 +110,8 @@ export async function buildLandscape(scene: Scene, world: WorldManifest, heightm
     vd.applyToMesh(ground);
     const mat = new StandardMaterial("terrain-mat", scene);
     mat.diffuseColor = Color3.White();
+    // Meadow detail: soft patches and grass speckle tiled every ~70 m, so the ground stops reading as paint.
+    mat.diffuseTexture = meadowTexture(scene, t.size[0] / 70, t.size[1] / 70);
     mat.specularColor = new Color3(0.05, 0.05, 0.05);
     ground.material = mat;
     ground.receiveShadows = true;
@@ -363,7 +365,7 @@ function material(scene: Scene, w: WorldMaterial | undefined, assetBase: string)
 }
 
 /** A layered spruce (snow-dusted in the Alps). */
-function makeConifer(scene: Scene, snowy: boolean): Mesh {
+export function makeConifer(scene: Scene, snowy: boolean): Mesh {
   const parts: Mesh[] = [];
   const trunk = MeshBuilder.CreateCylinder("trunk", { height: 3, diameterTop: 0.3, diameterBottom: 0.5, tessellation: 6 }, scene);
   trunk.position.y = 1.5;
@@ -601,4 +603,35 @@ function portal(scene: Scene, p: Portal): Mesh[] {
     veil.alpha = 0.8 + Math.sin(t * 2.2) * 0.1;
   });
   return [...parts, ...arcs, rim];
+}
+
+/** A tileable mottled texture around mid-grey-white: soft light and dark patches plus fine speckle. */
+function meadowTexture(scene: Scene, uScale: number, vScale: number): Texture {
+  const S = 512;
+  const t = new DynamicTexture("meadow", { width: S, height: S }, scene, true);
+  const g = t.getContext() as CanvasRenderingContext2D;
+  g.fillStyle = "#fbfbfb";
+  g.fillRect(0, 0, S, S);
+  let seed = 29;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const blob = (x: number, y: number, r: number, c: string) => {
+    for (const [dx, dy] of [[0, 0], [S, 0], [-S, 0], [0, S], [0, -S], [S, S], [-S, -S], [S, -S], [-S, S]]) {
+      const gr = g.createRadialGradient(x + dx!, y + dy!, 0, x + dx!, y + dy!, r);
+      gr.addColorStop(0, c);
+      gr.addColorStop(1, "rgba(0,0,0,0)");
+      g.fillStyle = gr;
+      g.fillRect(x + dx! - r, y + dy! - r, r * 2, r * 2);
+    }
+  };
+  for (let i = 0; i < 70; i++) blob(rnd() * S, rnd() * S, 30 + rnd() * 90, rnd() < 0.5 ? "rgba(255,255,255,0.08)" : "rgba(40,50,20,0.07)");
+  for (let i = 0; i < 9000; i++) {
+    g.fillStyle = rnd() < 0.5 ? `rgba(255,255,240,${0.06 * rnd()})` : `rgba(20,30,10,${0.07 * rnd()})`;
+    g.fillRect(rnd() * S, rnd() * S, 1 + rnd() * 2, 1 + rnd() * 2);
+  }
+  t.update();
+  t.wrapU = t.wrapV = Texture.WRAP_ADDRESSMODE;
+  t.uScale = uScale;
+  t.vScale = vScale;
+  t.anisotropicFilteringLevel = 8;
+  return t;
 }

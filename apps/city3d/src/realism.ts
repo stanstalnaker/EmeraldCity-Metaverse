@@ -183,6 +183,9 @@ export function setupRealism(scene: Scene, camera: Camera, engineKind: "webgpu" 
   scene.lights.forEach(adoptLight);
   // A loader sets a light's intensity after creating it: adopt it on the next frame.
   scene.onNewLightAddedObservable.add((l) => scene.onBeforeRenderObservable.addOnce(() => adoptLight(l)));
+  const nightLit = new Map<PBRMaterial, Color3>(); // material → its glow after dark
+  let glowLevel = 0; // 0 by day, a little at golden hour, 1 at night
+  const lightNight = (m: PBRMaterial) => m.emissiveColor.copyFrom(nightLit.get(m)!).scaleInPlace(glowLevel);
   const foliage = new Map<StandardMaterial, Color3>();
   let foliageTint = Color3.White();
   const tintFoliage = (m: StandardMaterial) => m.emissiveColor.copyFrom(foliage.get(m)!).multiplyInPlace(foliageTint);
@@ -251,6 +254,12 @@ export function setupRealism(scene: Scene, camera: Camera, engineKind: "webgpu" 
       if (/glass|window/i.test(m.name)) {
         glass.set(m, m.emissiveColor.clone());
         lightWindows(m);
+      }
+      // Generated materials ask to light up after dark (the Davos town's windows and street lamps).
+      const ng = m.metadata?.nightGlow as [number, number, number] | undefined;
+      if (ng) {
+        nightLit.set(m, new Color3(...ng));
+        lightNight(m);
       }
       upgraded.set(m, m);
       return m;
@@ -421,6 +430,8 @@ export function setupRealism(scene: Scene, camera: Camera, engineKind: "webgpu" 
       }
       if (mood !== "golden") skyMat.sunPosition = SUN.scale(-1000);
       for (const m of glass.keys()) lightWindows(m);
+      glowLevel = mood === "night" ? 1 : mood === "golden" ? 0.12 : 0;
+      for (const m of nightLit.keys()) lightNight(m);
       foliageTint = mood === "night" ? new Color3(0.13, 0.17, 0.2) : mood === "golden" ? new Color3(0.95, 0.8, 0.62) : Color3.White();
       for (const m of foliage.keys()) tintFoliage(m);
       strayScale = mood === "night" ? 0.08 : mood === "golden" ? 0.7 : 1;
@@ -472,7 +483,7 @@ function nightSkyTexture(scene: Scene): DynamicTexture {
     for (let x = 0; x < W; x += 3) {
       const fade = Math.max(0, Math.sin((x / W) * Math.PI * 2 + phase)) ** 2;
       if (fade < 0.02) continue;
-      const y = y0 + Math.sin(x / 90 + phase) * amp;
+      const y = y0 + Math.sin((x / W) * Math.PI * 2 * (20 + band * 3) + phase) * amp; // whole waves round the sky: no seam
       const cg = ctx.createLinearGradient(0, y - 90, 0, y + 20);
       cg.addColorStop(0, "rgba(40,255,170,0)");
       cg.addColorStop(0.8, `rgba(40,230,160,${0.16 * fade})`);
