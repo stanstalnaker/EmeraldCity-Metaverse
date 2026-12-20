@@ -2,14 +2,20 @@
  * agent-host's server-to-server access to HubID for agents in the city (docs/AGENT-BRIEFS.md):
  * which agents their owners have put in the city, a session token for each agent's own
  * sub-profile, the owner's messages for it, and where its reports, memories and leads are kept.
- * Also the agent's real-Ven wallet (docs/AGENT-AUTONOMY.md): paying, the owner's approvals,
- * thinking charges, payments it received, and proposing a property to its owner.
+ * Property suggestions to its owner go through the city routes too.
+ *
+ * Ven is not a city feature: each agent spends as itself, with its own session token, on the
+ * Mandala agent routes any agent uses (docs/AGENT-AUTONOMY.md): `POST /mandala/send`,
+ * `GET /mandala/approvals/{id}`, `POST /mandala/thinking`, `GET /mandala/wallet`, and
+ * `GET /mandala/v1/ven/transactions/{id}` to check a payment it received. Mandala applies the
+ * owner's limits; the Ven API moves the Ven.
  *
  * HubID answers `{status: "success", data}`, or `{status: "error", error_code, errors: [message]}`;
  * errors surface as CityHostError with the HTTP status, the code and the message.
  *
  *   HUBID_API_URL=https://id.hubculture.com
  *   CITY_AGENT_HOST_SECRET=…   the same value as HubID's CITY_AGENT_HOST_SECRET (server only)
+ *   HUBID_PUBLIC_KEY=…         HubID's platform public key, for /mandala/v1 (server only)
  */
 
 export interface Brief {
@@ -54,7 +60,7 @@ export interface CityHost {
   addNote(agentId: number, kind: "report" | "memory" | "lead", text: string): Promise<Note>;
 }
 
-/** The agent's real-Ven wallet in HubID (city routes, agent-host secret). */
+/** The agent's real-Ven wallet (GET /mandala/wallet). */
 export interface Wallet {
   balance: number;
   spending_on: boolean;
@@ -74,10 +80,10 @@ export interface Approval {
   failure_reason: string | null;
 }
 
+/** A transaction the agent sent or received (GET /mandala/v1/ven/transactions/{id}). */
 export interface Received {
   txn_id: string | number;
   from: number;
-  from_name: string;
   to: number;
   amount: number | string;
   message: string;
@@ -107,7 +113,7 @@ export interface PublicListing {
   status?: string;
 }
 
-/** Spending and selling with real Ven (HubID city routes). */
+/** Spending and selling with real Ven, each agent as itself (Mandala agent routes). */
 export interface SpendHost {
   pay(agentId: number, p: { to: number; amount: number; memo: string; idempotencyKey: string }): Promise<PayResult>;
   approval(agentId: number, approvalId: string): Promise<Approval>;
@@ -127,7 +133,16 @@ export class CityHostError extends Error {
 }
 
 export class HubIdCityHost implements CityHost, SpendHost {
-  constructor(private readonly apiUrl: string, private readonly secret: string, private readonly fetchImpl: typeof fetch = fetch) {
+  /** Each agent's own Mandala token, renewed two minutes before it expires. */
+  private readonly tokens = new Map<number, { token: string; until: number }>();
+
+  constructor(
+    private readonly apiUrl: string,
+    private readonly secret: string,
+    private readonly fetchImpl: typeof fetch = fetch,
+    private readonly publicKey = "",
+    private readonly now: () => number = Date.now,
+  ) {
     if (secret.length < 32) throw new Error("CITY_AGENT_HOST_SECRET must be at least 32 characters");
   }
 
@@ -154,23 +169,27 @@ export class HubIdCityHost implements CityHost, SpendHost {
   }
 
   pay(agentId: number, p: { to: number; amount: number; memo: string; idempotencyKey: string }) {
-    return this.call<PayResult>("POST", `/mandala/city/agents/${agentId}/pay`, { to: p.to, amount: p.amount, memo: p.memo, idempotency_key: p.idempotencyKey });
+    return this.asAgent<PayResult>(agentId, "POST", "/mandala/send", { to: p.to, amount: p.amount, message: p.memo }, p.idempotencyKey);
   }
 
   approval(agentId: number, approvalId: string) {
-    return this.call<Approval>("GET", `/mandala/city/agents/${agentId}/approvals/${encodeURIComponent(approvalId)}`);
+    return this.asAgent<Approval>(agentId, "GET", `/mandala/approvals/${encodeURIComponent(approvalId)}`);
   }
 
   thinking(agentId: number, p: { tokens: number; amount: number; idempotencyKey: string }) {
-    return this.call<{ status: string; txn_id: string | number; balance?: number }>("POST", `/mandala/city/agents/${agentId}/thinking`, { tokens: p.tokens, amount: p.amount, idempotency_key: p.idempotencyKey });
+    return this.asAgent<{ status: string; txn_id: string | number; balance?: number }>(agentId, "POST", "/mandala/thinking", { tokens: p.tokens, amount: p.amount }, p.idempotencyKey);
   }
 
   wallet(agentId: number) {
-    return this.call<Wallet>("GET", `/mandala/city/agents/${agentId}/wallet`);
+    return this.asAgent<Wallet>(agentId, "GET", "/mandala/wallet");
   }
 
-  received(agentId: number, txnId: string) {
-    return this.call<Received>("GET", `/mandala/city/agents/${agentId}/received/${encodeURIComponent(txnId)}`);
+  async received(agentId: number, txnId: string): Promise<Received> {
+    if (!this.publicKey) throw new CityHostError("HUBID_PUBLIC_KEY is needed to check payments", 0, null);
+    const t = await this.asAgent<{ id: number; from: number; to: number; amount: number | string; message: string; timestamp: number }>(
+      agentId, "GET", `/mandala/v1/ven/transactions/${encodeURIComponent(txnId)}`, undefined, undefined, { "Public-Key": this.publicKey },
+    );
+    return { txn_id: t.id, from: Number(t.from), to: Number(t.to), amount: t.amount, message: String(t.message ?? ""), created_at: Number(t.timestamp) };
   }
 
   proposeProperty(agentId: number, listingId: number, note: string) {
@@ -183,13 +202,47 @@ export class HubIdCityHost implements CityHost, SpendHost {
     return (Array.isArray(d) ? d : d?.items ?? []).filter((l) => !l.status || l.status === "active");
   }
 
-  private async call<T>(method: string, path: string, body?: unknown, withSecret = true): Promise<T> {
+  /**
+   * A call as the agent itself, with its own token (never the host secret). A 401 renews the
+   * token once. A 403 here means its owner hasn't granted it Ven (ven:send or ven:read), or HubID
+   * has paused its sends; it is reported as `spending_off`.
+   */
+  private async asAgent<T>(agentId: number, method: string, path: string, body?: unknown, idempotencyKey?: string, extra: Record<string, string> = {}): Promise<T> {
+    for (let attempt = 0; ; attempt++) {
+      const headers: Record<string, string> = { ...extra, Authorization: `Bearer ${await this.agentToken(agentId)}` };
+      if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
+      try {
+        return await this.send<T>(method, path, body, headers);
+      } catch (e) {
+        if (e instanceof CityHostError && e.status === 401 && attempt === 0) {
+          this.tokens.delete(agentId);
+          continue;
+        }
+        if (e instanceof CityHostError && e.status === 403 && e.code === "forbidden") throw new CityHostError(e.message, 403, "spending_off");
+        throw e;
+      }
+    }
+  }
+
+  private async agentToken(agentId: number): Promise<string> {
+    const t = this.tokens.get(agentId);
+    if (t && t.until > this.now()) return t.token;
+    const s = await this.session(agentId);
+    this.tokens.set(agentId, { token: s.token, until: this.now() + Math.max(60, s.expiresIn - 120) * 1000 });
+    return s.token;
+  }
+
+  private call<T>(method: string, path: string, body?: unknown, withSecret = true): Promise<T> {
+    return this.send<T>(method, path, body, withSecret ? { "X-Agent-Host-Secret": this.secret } : {});
+  }
+
+  private async send<T>(method: string, path: string, body: unknown, auth: Record<string, string>): Promise<T> {
     const where = `HubID ${method} ${path.split("?")[0]}`;
     let r: Response;
     try {
       r = await this.fetchImpl(`${this.apiUrl.replace(/\/$/, "")}${path}`, {
         method,
-        headers: { Accept: "application/json", ...(withSecret ? { "X-Agent-Host-Secret": this.secret } : {}), ...(body ? { "Content-Type": "application/json" } : {}) },
+        headers: { Accept: "application/json", ...auth, ...(body ? { "Content-Type": "application/json" } : {}) },
         body: body ? JSON.stringify(body) : undefined,
         signal: AbortSignal.timeout(20_000),
       });

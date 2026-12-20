@@ -59,7 +59,7 @@ for (const d of defs) runtimes.set(d.hubId, launch(d));
 if (source === "hubid") {
   const apiUrl = process.env.HUBID_API_URL, secret = process.env.CITY_AGENT_HOST_SECRET ?? "";
   if (!apiUrl || !secret) throw new Error("AGENTS_SOURCE=hubid needs HUBID_API_URL and CITY_AGENT_HOST_SECRET");
-  const host = new HubIdCityHost(apiUrl, secret);
+  const host = new HubIdCityHost(apiUrl, secret, fetch, process.env.HUBID_PUBLIC_KEY ?? "");
   const ledgerMode = process.env.LEDGER ?? "hubid";
   if (ledgerMode !== "hubid" && ledgerMode !== "sandbox") throw new Error("LEDGER must be hubid or sandbox");
   // Real Ven: people buy from agents through the API, so who they are must come from HubID, never a dev token.

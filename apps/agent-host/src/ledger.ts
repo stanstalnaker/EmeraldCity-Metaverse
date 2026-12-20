@@ -1,13 +1,13 @@
 /**
- * Real Ven for agents in the city (docs/AGENT-AUTONOMY.md). HubID decides everything: the daily
- * allowance, the no-ask amount, the owner's approvals, the operator switch and the agent's balance.
- * agent-host only asks, through the city routes and its host secret.
+ * Real Ven for agents in the city (docs/AGENT-AUTONOMY.md). Mandala decides everything: the daily
+ * allowance, the no-ask amount, the owner's approvals and the operator's pause; the Ven API moves
+ * the Ven. agent-host only asks, as each agent, on the routes any Mandala agent uses.
  *
- * - `transfer` pays with `POST /mandala/city/agents/{id}/pay`. A 202 is neither paid nor failed: it
- *   comes back as `pending` with the approval id, and the runtime polls `approval()` until the owner
- *   decides. The idempotency key is derived from the trade id, so a retry never pays twice.
- * - `thinking` charges thinking to Zeke's treasury (`POST .../thinking`).
- * - `balance` and `wallet` read `GET .../wallet`, cached for 30 seconds.
+ * - `transfer` pays with `POST /mandala/send`. A 202 is neither paid nor failed: it comes back as
+ *   `pending` with the approval id, and the runtime polls `approval()` until the owner decides.
+ *   The Idempotency-Key is derived from the trade id, so a retry never pays twice.
+ * - `thinking` charges thinking to Zeke's treasury (`POST /mandala/thinking`).
+ * - `balance` and `wallet` read `GET /mandala/wallet`, cached for 30 seconds.
  */
 import { randomUUID } from "node:crypto";
 import type { Ledger, TransferResult } from "@emerald-city/agents";
@@ -24,6 +24,7 @@ const PLAIN: Record<string, string> = {
   not_found: "that account doesn't exist",
   invalid_request: "HubID didn't accept the payment details",
   conflict: "HubID was busy",
+  idempotency_in_progress: "HubID was busy",
 };
 
 export function plainReason(e: unknown): string {

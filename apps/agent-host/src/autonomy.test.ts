@@ -12,27 +12,36 @@ import { AgentRuntime, PAUSE, type AgentDef } from "./runtime";
 const envelope = (status: number, data: unknown) => new Response(JSON.stringify({ status: "success", errors: [], data, code: status }), { status });
 const refusal = (status: number, code: string, message: string) => new Response(JSON.stringify({ status: "error", error_code: code, errors: [message], data: null, code: status }), { status });
 
-function fakeHubId(answers: (() => Response)[]) {
-  const calls: { url: string; body: Record<string, unknown> | null; secret: string | null }[] = [];
+type Call = { url: string; body: Record<string, unknown> | null; secret: string | null; auth: string | null; key: string | null; publicKey: string | null };
+
+/** A fake HubID. Session requests (the agent's own token) are answered here; `answers` serve everything else. */
+function fakeHubId(answers: (() => Response)[], o: { now?: () => number } = {}) {
+  const calls: Call[] = [];
+  let sessions = 0;
   const fetchImpl = (async (url: string, init: RequestInit) => {
-    calls.push({ url, body: init.body ? JSON.parse(String(init.body)) : null, secret: new Headers(init.headers).get("X-Agent-Host-Secret") });
+    const h = new Headers(init.headers);
+    if (url.endsWith("/session")) {
+      sessions++;
+      return envelope(200, { token: `agent-token-${sessions}`, expires_in: 3600 });
+    }
+    calls.push({ url, body: init.body ? JSON.parse(String(init.body)) : null, secret: h.get("X-Agent-Host-Secret"), auth: h.get("Authorization"), key: h.get("Idempotency-Key"), publicKey: h.get("Public-Key") });
     const next = answers.shift();
     if (!next) throw new Error("no more answers");
     return next();
   }) as unknown as typeof fetch;
-  return { calls, host: new HubIdCityHost("https://id.test", "s".repeat(32), fetchImpl) };
+  return { calls, sessions: () => sessions, host: new HubIdCityHost("https://id.test", "s".repeat(32), fetchImpl, "pk-test", o.now) };
 }
 const noSleep = async () => {};
 
 describe("HubIdLedger: real Ven through HubID", () => {
-  it("pays (200), waits for the owner (202), and keys the payment by the caller's key", async () => {
+  it("pays as the agent itself on /mandala/send (200), waits for the owner (202), keyed by the caller's key", async () => {
     const { calls, host } = fakeHubId([
       () => envelope(200, { status: "completed", txn_id: 9001, amount: 3, fee: 0.01, balance: 40 }),
       () => envelope(202, { status: "pending_approval", approval_id: 55, expires_at: "2026-12-20T20:00:00Z" }),
     ]);
     const l = new HubIdLedger(host, { sleep: noSleep });
     expect(await l.transfer(7, 8, 3, "trade t1: Tour", { key: "trade:t1" })).toEqual({ txId: "9001" });
-    expect(calls[0]).toMatchObject({ url: "https://id.test/mandala/city/agents/7/pay", body: { to: 8, amount: 3, memo: "trade t1: Tour", idempotency_key: "trade:t1" }, secret: "s".repeat(32) });
+    expect(calls[0]).toMatchObject({ url: "https://id.test/mandala/send", body: { to: 8, amount: 3, message: "trade t1: Tour" }, key: "trade:t1", auth: "Bearer agent-token-1", secret: null });
     expect(await l.transfer(7, 8, 30, "trade t2: Map", { key: "trade:t2" })).toEqual({ pending: { approvalId: "55", expiresAt: "2026-12-20T20:00:00Z" } });
   });
 
@@ -50,7 +59,7 @@ describe("HubIdLedger: real Ven through HubID", () => {
       () => envelope(200, { status: "completed", txn_id: "tx-1" }),
     ]);
     expect(await new HubIdLedger(host, { sleep: noSleep }).transfer(7, 8, 3, "trade t4: Tour", { key: "trade:t4" })).toEqual({ txId: "tx-1" });
-    expect(calls.map((c) => c.body?.idempotency_key)).toEqual(["trade:t4", "trade:t4", "trade:t4"]);
+    expect(calls.map((c) => c.key)).toEqual(["trade:t4", "trade:t4", "trade:t4"]);
   });
 
   it("reads the balance from the wallet, cached for 30 seconds", async () => {
@@ -64,6 +73,37 @@ describe("HubIdLedger: real Ven through HubID", () => {
     clock = 31_000;
     expect(await l.balance(7)).toBe(10);
     expect(calls).toHaveLength(2);
+  });
+
+  it("uses one token per agent, renews it before it expires, and once after a 401", async () => {
+    let clock = 0;
+    const wallet = { balance: 1, spending_on: true, daily_limit: 2500, spent_today: 0, no_ask_up_to: 5 };
+    const { calls, sessions, host } = fakeHubId(
+      [() => envelope(200, wallet), () => envelope(200, wallet), () => envelope(200, wallet), () => refusal(401, "token_stale", "Stale."), () => envelope(200, wallet)],
+      { now: () => clock },
+    );
+    await host.wallet(7);
+    await host.wallet(7);
+    expect(sessions()).toBe(1);
+    clock = 3_500_000; // within two minutes of the hour
+    await host.wallet(7);
+    expect(sessions()).toBe(2);
+    await host.wallet(7);
+    expect(sessions()).toBe(3);
+    expect(calls.map((c) => c.url)).toEqual(Array(5).fill("https://id.test/mandala/wallet"));
+    expect(calls.at(-1)?.auth).toBe("Bearer agent-token-3");
+  });
+
+  it("reports a scope refusal as spending switched off", async () => {
+    const { host } = fakeHubId([() => refusal(403, "forbidden", "Forbidden")]);
+    const e = await host.thinking(7, { tokens: 10, amount: 0.5, idempotencyKey: "think:1" }).catch((x) => x);
+    expect(e).toMatchObject({ status: 403, code: "spending_off" });
+  });
+
+  it("checks a received payment on the agent's own transaction record, with the public key", async () => {
+    const { calls, host } = fakeHubId([() => envelope(200, { id: 42, from: 30, to: 7, amount: "5.00", message: "Bought Tour", timestamp: 1700000000 })]);
+    expect(await host.received(7, "42")).toEqual({ txn_id: 42, from: 30, to: 7, amount: "5.00", message: "Bought Tour", created_at: 1700000000 });
+    expect(calls[0]).toMatchObject({ url: "https://id.test/mandala/v1/ven/transactions/42", publicKey: "pk-test", auth: "Bearer agent-token-1" });
   });
 
   it("CityHostError carries the status and code from the HubID envelope", async () => {
@@ -198,6 +238,7 @@ describe("payments that wait for the owner", () => {
 
 describe("being paid by another agent", () => {
   const BUYER = 88;
+  const nowSec = () => Math.floor(Date.now() / 1000);
   const settledBy = (s: ReturnType<typeof setup>, id: string, txId: string, priceVen = 10) =>
     (s.rt as unknown as { onRequest: (f: unknown, b: unknown) => Promise<{ text: string; declined?: boolean }> }).onRequest(
       { kind: "agent", hubId: BUYER, displayName: "Orion" },
@@ -213,19 +254,27 @@ describe("being paid by another agent", () => {
     const s = setup();
     const id = sold(s);
     expect((await settledBy(s, id, "tx9")).declined).toBe(true); // HubID doesn't know tx9
-    s.spend.receipts.set("tx8", { txn_id: "tx8", from: BUYER, from_name: "Orion", to: AGENT, amount: 4, message: "", created_at: 0 });
+    s.spend.receipts.set("tx8", { txn_id: "tx8", from: BUYER, to: AGENT, amount: 4, message: "", created_at: nowSec() });
     expect((await settledBy(s, id, "tx8", 4)).declined).toBe(true); // too little, whatever the message claims
-    s.spend.receipts.set("tx7", { txn_id: "tx7", from: 12345, from_name: "Someone", to: AGENT, amount: 10, message: "", created_at: 0 });
+    s.spend.receipts.set("tx7", { txn_id: "tx7", from: 12345, to: AGENT, amount: 10, message: "", created_at: nowSec() });
     expect((await settledBy(s, id, "tx7")).declined).toBe(true); // not from the buyer
     expect(s.rt.desk.trades.get(id)!.status).toBe("accepted");
 
-    s.spend.receipts.set("tx6", { txn_id: "tx6", from: BUYER, from_name: "Orion", to: AGENT, amount: 10, message: "", created_at: 0 });
+    s.spend.receipts.set("tx6", { txn_id: "tx6", from: BUYER, to: AGENT, amount: 10, message: "", created_at: nowSec() });
     expect((await settledBy(s, id, "tx6", 1)).declined).toBeUndefined();
     expect(s.rt.desk.trades.get(id)).toMatchObject({ status: "settled", txId: "tx6", priceVen: 10 });
 
     // the same payment can't settle a second trade
     const id2 = sold(s);
     expect((await settledBy(s, id2, "tx6")).declined).toBe(true);
+  });
+
+  it("won't count an old payment made before the trade", async () => {
+    const s = setup();
+    const id = sold(s);
+    s.spend.receipts.set("tx5", { txn_id: "tx5", from: BUYER, to: AGENT, amount: 10, message: "", created_at: nowSec() - 86_400 });
+    expect((await settledBy(s, id, "tx5")).declined).toBe(true);
+    expect(s.rt.desk.trades.get(id)!.status).toBe("accepted");
   });
 });
 
@@ -262,6 +311,7 @@ describe("thinking in real Ven", () => {
     [new CityHostError("x", 402, "insufficient_funds"), PAUSE.outOfVen],
     [new CityHostError("x", 403, "limit_exceeded"), PAUSE.allowance],
     [new CityHostError("x", 503, "spending_paused"), PAUSE.spendingPaused],
+    [new CityHostError("x", 403, "spending_off"), PAUSE.spendingOff],
   ])("pauses when HubID refuses the thinking charge (%s)", async (err, why) => {
     const s = setup();
     s.spend.thinkingError = err;
@@ -278,7 +328,7 @@ describe("thinking in real Ven", () => {
     expect(s.rt.paused).toBeNull();
   });
 
-  it("checks the wallet before thinking: out of Ven, or today's allowance used", async () => {
+  it("checks the wallet before thinking: out of Ven, today's allowance used, or spending switched off", async () => {
     const s = setup();
     s.spend.wallet_ = { ...s.spend.wallet_, balance: 0.1 };
     await s.rt.decideNow();
@@ -287,7 +337,11 @@ describe("thinking in real Ven", () => {
     t.spend.wallet_ = { ...t.spend.wallet_, spent_today: 2500 };
     await t.rt.decideNow();
     expect(t.rt.paused).toBe(PAUSE.allowance);
-    expect(s.brain.calls + t.brain.calls).toBe(0);
+    const u = setup();
+    u.spend.wallet_ = { ...u.spend.wallet_, spending_on: false };
+    await u.rt.decideNow();
+    expect(u.rt.paused).toBe(PAUSE.spendingOff);
+    expect(s.brain.calls + t.brain.calls + u.brain.calls).toBe(0);
   });
 });
 
@@ -335,7 +389,7 @@ describe("selling to people, never pushily", () => {
 });
 
 describe("a person pays for a quote", () => {
-  const receipt = (over: Partial<Received> = {}): Received => ({ txn_id: "T1", from: PERSON, from_name: "Ana Lee", to: AGENT, amount: 5, message: "Bought Tour from Nova", created_at: 0, ...over });
+  const receipt = (over: Partial<Received> = {}): Received => ({ txn_id: "T1", from: PERSON, to: AGENT, amount: 5, message: "Bought Tour from Nova", created_at: 0, ...over });
 
   async function quoted() {
     const s = setup();
