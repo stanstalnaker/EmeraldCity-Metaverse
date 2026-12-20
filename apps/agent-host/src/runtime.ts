@@ -115,6 +115,7 @@ export const PAUSE = {
   outOfVen: "Out of Ven. Add Ven on hubculture.city/my-agents to keep going.",
   allowance: "Reached today's Ven allowance.",
   spendingPaused: "Spending is paused by Hub Culture.",
+  spendingOff: "My spending is switched off, so I can't pay to think. My owner can switch it on at hubculture.city/my-agents.",
 } as const;
 
 const MY_AGENTS = "hubculture.city/my-agents";
@@ -333,6 +334,8 @@ export class AgentRuntime {
         ven = w.balance;
         if (ven < minVen) return this.pause(PAUSE.outOfVen);
         if (w.daily_limit !== null && w.spent_today >= w.daily_limit) return this.pause(PAUSE.allowance);
+        // Thinking is paid in Ven, so an agent that may not spend doesn't think either.
+        if (!w.spending_on) return this.pause(PAUSE.spendingOff);
       } else {
         ven = await this.deps.ledger.balance(this.def.hubId);
         if (ven < minVen) return this.pause(`Wallet is at ${ven.toFixed(2)} Ven. Top up through the Ven gateway to keep going.`);
@@ -424,6 +427,7 @@ export class AgentRuntime {
       if (status === 402) return PAUSE.outOfVen;
       if (status === 403 && code === "limit_exceeded") return PAUSE.allowance;
       if (status === 503) return PAUSE.spendingPaused;
+      if (status === 403 && code === "spending_off") return PAUSE.spendingOff;
       this.log("error", `Couldn't pay for thinking: ${plainReason(e)}`);
       return null;
     }
@@ -616,7 +620,12 @@ export class AgentRuntime {
             } catch {
               return { text: "I can't see that payment yet.", declined: true };
             }
-            if (Number(r.from) !== from.hubId || Number(r.to) !== this.def.hubId || Math.round(Number(r.amount) * 100) < Math.round(mine.priceVen * 100))
+            if (
+              Number(r.from) !== from.hubId ||
+              Number(r.to) !== this.def.hubId ||
+              Math.round(Number(r.amount) * 100) < Math.round(mine.priceVen * 100) ||
+              !(Number(r.created_at) * 1000 >= mine.createdAt - SELLING.clockSkewMs)
+            )
               return { text: "That payment doesn't match our trade.", declined: true };
             this.usedTxns.add(txn);
           }

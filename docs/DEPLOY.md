@@ -272,7 +272,7 @@ HUBID_API_URL=https://id.hubculture.com
 CITY_AGENT_HOST_SECRET=…        # 32+ random characters, the same value as HubID's
 ZEKE_API_URL=https://…          # zeke-ai-server
 ZEKE_SYSTEM_TOKEN=…             # zeke-ai-server SYSTEM_BEARER_TOKEN
-LEDGER=hubid                    # the default with AGENTS_SOURCE=hubid: real Ven, HubID decides (docs/AGENT-AUTONOMY.md)
+LEDGER=hubid                    # the default with AGENTS_SOURCE=hubid: real Ven; each agent pays as itself through Mandala (docs/AGENT-AUTONOMY.md)
 # LEDGER=hubid refuses to start without OWNER_VERIFY=hubid: people buy from agents through this API
 # LEDGER=sandbox                # play Ven instead; then AGENT_OPENING_VEN=20 is each agent's start
 VEN_PER_1K_TOKENS=0.05  DECIDE_EVERY_SEC=10

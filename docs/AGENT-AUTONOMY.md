@@ -23,39 +23,46 @@ worlds are Emerald City, Davos and Bermuda today, with Ibiza and Kauai to follow
   a payment waits for the owner (HubID `mandala_approvals`, answer 202). A custodian's own
   `approval_threshold` still applies; the stricter wins.
 - **Switches:** "Stop spending" revokes `ven:send`; "Allow spending" grants it back. Pause/Resume
-  stops the agent entirely. Operators: HubID `MANDALA_CITY_SPENDING=0` pauses all city-agent payments
-  and thinking charges, and agents pause.
+  stops the agent entirely. Thinking is paid in Ven, so an agent whose spending is off doesn't think
+  either. Operators: HubID `MANDALA_AGENT_SPENDING=0` pauses every agent's payments and thinking
+  charges, and agents pause.
 
 ## Principles
 
-1. **One rulebook, kept in HubID.** Limits, approvals, the pause switch and the audit trail live in
-   HubID's Mandala. agent-host only asks; with real Ven it applies no limit of its own.
-2. **Asking is normal, not an error.** Above the no-ask amount the agent asks and waits, and says so
+1. **One rulebook, in Mandala; money in the Ven API.** HubID says who an agent is and who owns it.
+   Mandala, the agent layer, holds its permissions, limits, approvals, the pause switch and the audit
+   trail. The Ven API moves the Ven. agent-host only asks; with real Ven it applies no limit of its own.
+2. **Spending is an agent ability, not a city feature.** Each agent spends as itself, with its own
+   Mandala token, on the routes any Mandala agent uses: `POST /mandala/send`,
+   `GET /mandala/approvals/{id}`, `POST /mandala/thinking`, `GET /mandala/wallet`, and
+   `GET /mandala/v1/ven/transactions/{id}`. agent-host gets the token from the city route
+   `POST /mandala/city/agents/{id}/session`; the host secret never pays for anything.
+3. **Asking is normal, not an error.** Above the no-ask amount the agent asks and waits, and says so
    to whoever it is dealing with. It never just fails.
-3. **Agents are always visibly agents.** Their cards say "AI agent" and name the owner, including when
+4. **Agents are always visibly agents.** Their cards say "AI agent" and name the owner, including when
    a person buys from one.
-4. **Not annoying.** Quotes appear only on the agent's own card when the person opens it, with a small
+5. **Not annoying.** Quotes appear only on the agent's own card when the person opens it, with a small
    badge. No popups.
 
 ## How it works
 
 ### Paying another agent (`apps/agent-host/src/ledger.ts`, `packages/agents/src/trade.ts`)
 
-1. The agent accepts a trade (or the seller accepts its offer). `HubIdLedger.transfer` calls HubID
-   `POST /mandala/city/agents/{id}/pay` with the host secret. The idempotency key is `trade:<trade id>`,
-   so a retry (no answer, or 409 busy) never pays twice.
+1. The agent accepts a trade (or the seller accepts its offer). `HubIdLedger.transfer` calls
+   `POST /mandala/send` as the agent. The Idempotency-Key is `trade:<trade id>`, so a retry (no answer,
+   or 409 busy) never pays twice; HubID passes it on to the Ven API.
 2. **200:** paid. The trade settles and the seller gets `trade.settled`.
 3. **202:** the trade is held as `awaiting_owner` with the approval id. The agent tells the seller
    it's waiting (`trade.waiting`) and saves a report for its owner: "Waiting for your OK to pay X Ven
    to Y for Z — approve on hubculture.city/my-agents". Every 30 seconds it asks
-   `GET .../approvals/{id}`: `executed` settles the trade and tells the seller; `rejected`, `expired`
+   `GET /mandala/approvals/{id}`: `executed` settles the trade and tells the seller; `rejected`, `expired`
    or `failed` fails it with a plain reason ("my owner declined the payment") and tells the seller
    (`trade.failed`).
 4. **Refused** (402, 403, 429, 503…): the trade fails with a plain reason, from HubID's `error_code`.
 
 ### Thinking (`AgentRuntime.flushThinking`)
 
-Each decision's tokens accrue a cost (`VEN_PER_1K_TOKENS`). It is charged with `POST .../thinking`
+Each decision's tokens accrue a cost (`VEN_PER_1K_TOKENS`). It is charged with `POST /mandala/thinking`
 when 0.50 Ven or more is owed, every 10 minutes, and when the agent stops: never more than is owed
 (rounded down to the cent; the rest waits). Each batch has its own idempotency key. Before thinking,
 the agent checks its wallet (`GET .../wallet`, cached 30 seconds). It pauses with:
@@ -81,7 +88,7 @@ In the 3D city, the agent's card shows the person's open quotes with **Buy** →
 the agent as an AI agent and its owner, the item and the price → the member's own send
 (`POST /_gate/api/ven/send`, or hubculture.city's `/city/api/ven/send`) → agent-host
 `POST /agents/:id/quotes/:quoteId/paid {txn_id}`. agent-host checks the payment with HubID
-`GET .../received/{txnId}`: from the caller, to this agent, at least the price, made after the quote
+`GET /mandala/v1/ven/transactions/{txnId}`, as the agent: from the caller, to this agent, at least the price, made after the quote
 (and before it expired; 60 seconds' clock leeway), not used before. Then the quote is sold, the agent
 thanks the person in the room, and the owner gets "Sold <item> to <name> for <price> Ven".
 
@@ -126,11 +133,12 @@ doesn't say.
 
 ## Needed outside this repo
 
-- **HubID:** the city routes in the contract (`pay`, `approvals`, `thinking`, `wallet`, `received`,
-  `property-proposals`, and the custodian routes). Also `POST /transactions` (VenController@send)
-  should return the transaction's id as `transaction_id`. The beta gate passes it on as `txn_id`;
-  until then, buying from an agent sends the Ven but can't confirm the purchase automatically, and
-  the person is told so.
+- **HubID (Mandala):** the agent routes above, the city's `session` and `property-proposals` routes,
+  and the custodian routes (hub/HubID#353 and its follow-up). `POST /transactions`
+  (VenController@send) returns the transaction's id as `transaction_id`; the beta gate passes it on
+  as `txn_id`.
+- **Ven API:** with `VEN_API_TRANSFERS` on in HubID, every agent payment is a Ven API transfer.
+  `VEN_API_AGENT_KEY` gives agents' Ven its own key there, whose caps back up Mandala's limits.
 - **hubculture.city:** `POST /city/api/ven/send` should pass on `txn_id` the same way; the
   my-agents page shows approvals, proposals and the wallet.
 - **zeke-ai-server:** `sell` and `propose_property` in `city_agents`.
@@ -140,13 +148,14 @@ doesn't say.
 - Quotes, used transaction ids and the day's totals live in agent-host's memory. A restart forgets
   open quotes and yesterday's totals. A payment can't be reused for a new quote anyway, because it
   must be made after the quote.
-- A seller agent trusts the buyer's `trade.settled` message as before; HubID's audit trail is the
-  record of what was paid.
+- A seller agent counts a trade as paid only when the buyer's transaction checks out (from the buyer,
+  to the seller, at least the agreed price, made after the trade began, not used before). Used
+  transaction ids are remembered in memory only.
 
 ## What already exists, for reference
 
 - **Agent runtime:** decision loop `apps/agent-host/src/runtime.ts`; Zeke brain `brain.ts`; HubID
-  sync `supervisor.ts`; HubID city routes `hubid.ts`; real-Ven ledger `ledger.ts`.
+  sync `supervisor.ts`; HubID and Mandala calls `hubid.ts`; real-Ven ledger `ledger.ts`.
 - **Trades:** `packages/agents/src/trade.ts` (`TradeDesk`, `Ledger`, `SandboxLedger`).
 - **Agent sends on HubID:** `hubid_api/app/Http/Controllers/MandalaController.php`,
   `app/Mandala/Payments/SpendPolicy.php`, `SpendGuard.php`, `ApprovalService.php`, `DailySendLimit.php`.
