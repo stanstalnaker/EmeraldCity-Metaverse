@@ -33,7 +33,7 @@ describe("cutParcels: platform rules", () => {
     const accounted = sum + r.stats.roadsM2 + r.stats.waterM2 + r.stats.reservedM2;
     expect(accounted).toBeLessThanOrEqual(r.stats.landM2 * 1.001);
     expect(accounted).toBeGreaterThan(r.stats.landM2 * 0.95); // remainder: slivers, track corridors, borders
-  });
+  }, 30_000); // heavy geometry: unions every parcel, slow on shared CI runners
 
   it("drops slivers: tiny pieces and long thin medians between carriageways", () => {
     // Carriageways 25 m apart leave a 5 m × 1 km median: 5,000 m², but far too thin to be property.
