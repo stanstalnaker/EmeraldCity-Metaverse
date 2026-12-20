@@ -1,9 +1,9 @@
 import { timingSafeEqual } from "node:crypto";
 import { decodeJwt, jwtVerify } from "jose";
-import type { Actor, AgentScope } from "@emerald-city/core";
+import { AGENT_SCOPES, type Actor, type AgentScope } from "@emerald-city/core";
 import type { HubIdClient } from "@emerald-city/hubid-client";
 
-/** Applied until HubID issues scoped agent tokens (docs/AGENTS.md). */
+/** Applied only when HubID doesn't say which scopes an agent holds (docs/AGENTS.md). */
 export const DEFAULT_AGENT_SCOPES: AgentScope[] = [
   "identity:read",
   "presence:write",
@@ -22,6 +22,8 @@ interface HubSelf {
   first?: string;
   last?: string;
   image?: string | null;
+  /** Granted scopes, when HubID includes them with the profile. */
+  scopes?: unknown;
   profile?: {
     profile_type?: string | null;
     profile_variant?: string | null;
@@ -42,8 +44,29 @@ export function hubIdResolver(opts: { jwtSecret: string; hubid: HubIdClient; age
     const sub = Number(payload.sub);
     if (!Number.isInteger(sub) || sub <= 0) throw new Error("token has no valid subject");
     const self = await opts.hubid.withToken(token).getSelf<HubSelf>();
-    return actorFrom(self, sub, opts.agentScopes);
+    return actorFrom(self, sub, opts.agentScopes ?? (await grantedScopes(opts.hubid, token, self)));
   };
+}
+
+/**
+ * The scopes HubID grants an agent now, from the verified token: the profile's `scopes` if it has
+ * them, otherwise Mandala's `/mandala/v1/me` with the same token. Only scopes the city knows are
+ * kept. Undefined when HubID didn't say (the caller then falls back to DEFAULT_AGENT_SCOPES); an
+ * empty list is kept as it is (a suspended agent holds nothing).
+ */
+export async function grantedScopes(hubid: HubIdClient, token: string, self: HubSelf): Promise<AgentScope[] | undefined> {
+  if (!(self.profile?.profile_type === "bot" && self.profile.parent_user_id)) return undefined;
+  let raw: unknown = self.scopes;
+  if (!Array.isArray(raw)) {
+    try {
+      raw = (await hubid.withToken(token).mandalaMe())?.scopes;
+    } catch {
+      raw = undefined;
+    }
+  }
+  if (!Array.isArray(raw)) return undefined;
+  const known = new Set<string>(AGENT_SCOPES);
+  return [...new Set(raw.filter((s): s is AgentScope => typeof s === "string" && known.has(s)))];
 }
 
 /**
@@ -64,7 +87,7 @@ export function hubIdRemoteResolver(opts: { hubid: HubIdClient; agentScopes?: Ag
     if (!Number.isInteger(sub) || sub <= 0) throw new Error("token has no valid subject");
     if (typeof payload.exp === "number" && payload.exp * 1000 < Date.now()) throw new Error("token expired");
     const self = await opts.hubid.withToken(token).getSelf<HubSelf>(); // HubID validates the token here
-    return actorFrom(self, sub, opts.agentScopes);
+    return actorFrom(self, sub, opts.agentScopes ?? (await grantedScopes(opts.hubid, token, self)));
   };
 }
 
@@ -87,7 +110,7 @@ function actorFrom(self: HubSelf, sub: number, agentScopes?: AgentScope[]): Acto
       sigil: oai ? { type: "agent", value: oai } : userSigil,
       ownerHubId: Number(p.parent_user_id),
       variant: (p.profile_variant ?? "ai__bot") as Extract<Actor, { kind: "agent" }>["variant"],
-      // TODO: read granted scopes from the token once HubID issues scoped agent tokens (docs/AGENTS.md).
+      // What HubID grants this agent now (grantedScopes); the defaults only when HubID didn't say.
       scopes: agentScopes ?? DEFAULT_AGENT_SCOPES,
     };
   }

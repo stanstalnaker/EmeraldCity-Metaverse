@@ -11,7 +11,8 @@ import { randomUUID } from "node:crypto";
 export type TradeIntent = "trade.offer" | "trade.counter" | "trade.accept" | "trade.decline";
 export const TRADE_INTENTS: readonly TradeIntent[] = ["trade.offer", "trade.counter", "trade.accept", "trade.decline"];
 
-export type TradeStatus = "open" | "countered" | "accepted" | "declined" | "settled" | "failed" | "expired";
+/** "awaiting_owner": accepted, and the payment waits for the buyer's owner to approve it (HubID 202). */
+export type TradeStatus = "open" | "countered" | "accepted" | "awaiting_owner" | "declined" | "settled" | "failed" | "expired";
 
 export interface Trade {
   id: string;
@@ -28,12 +29,18 @@ export interface Trade {
   expiresAt: number;
   txId?: string;
   failure?: string;
+  /** HubID approval the payment waits on (status "awaiting_owner"). */
+  approvalId?: string;
 }
+
+/** Paid now, or waiting for the payer's owner to approve it (HubID answers 202). */
+export type TransferResult = { txId: string; pending?: undefined } | { txId?: undefined; pending: { approvalId: string; expiresAt?: string } };
 
 export interface Ledger {
   readonly mode: "sandbox" | "hubid";
   balance(hubId: number): Promise<number>;
-  transfer(from: number, to: number, amountVen: number, memo: string): Promise<{ txId: string }>;
+  /** `key` makes the payment idempotent: the same key never pays twice. */
+  transfer(from: number, to: number, amountVen: number, memo: string, opts?: { key?: string }): Promise<TransferResult>;
 }
 
 /** Ven amounts: positive, at most two decimals. */
@@ -63,7 +70,7 @@ export class SandboxLedger implements Ledger {
     this.onChange?.();
   }
 
-  async transfer(from: number, to: number, amountVen: number, memo: string) {
+  async transfer(from: number, to: number, amountVen: number, memo: string): Promise<TransferResult> {
     if (!validVen(amountVen)) throw new Error("bad amount");
     if (from === to) throw new Error("same account");
     const have = this.balances.get(from) ?? 0;
@@ -178,7 +185,7 @@ export class TradeDesk {
   async settle(id: string): Promise<Trade> {
     const trade = this.trades.get(id);
     if (!trade) throw new Error("unknown trade");
-    if (trade.status === "settled") return trade;
+    if (trade.status === "settled" || trade.status === "awaiting_owner") return trade;
     if (trade.status !== "accepted") throw new Error(`trade is ${trade.status}`);
     if (trade.buyer !== this.me) throw new Error("only the buyer pays");
     const allowed = await this.guard(this.me, trade.priceVen, trade);
@@ -188,15 +195,41 @@ export class TradeDesk {
       return trade;
     }
     try {
-      const { txId } = await this.ledger.transfer(trade.buyer, trade.seller, trade.priceVen, `trade ${trade.id}: ${trade.item}`);
+      const r = await this.ledger.transfer(trade.buyer, trade.seller, trade.priceVen, `trade ${trade.id}: ${trade.item}`, { key: `trade:${trade.id}` });
+      if (r.pending) {
+        trade.status = "awaiting_owner";
+        trade.approvalId = r.pending.approvalId;
+        return trade;
+      }
       trade.status = "settled";
-      trade.txId = txId;
+      trade.txId = r.txId;
       trade.history.push({ by: this.me, intent: "settle", priceVen: trade.priceVen, at: this.now() });
     } catch (e) {
       trade.status = "failed";
       trade.failure = e instanceof Error ? e.message : String(e);
     }
     return trade;
+  }
+
+  /** The owner decided on a payment that was waiting: paid (`txId`) or not (`failure`). */
+  resolveApproval(id: string, outcome: { txId: string } | { failure: string }): Trade {
+    const trade = this.trades.get(id);
+    if (!trade) throw new Error("unknown trade");
+    if (trade.status !== "awaiting_owner") return trade;
+    if ("txId" in outcome) {
+      trade.status = "settled";
+      trade.txId = outcome.txId;
+      trade.history.push({ by: this.me, intent: "settle", priceVen: trade.priceVen, at: this.now() });
+    } else {
+      trade.status = "failed";
+      trade.failure = outcome.failure;
+    }
+    return trade;
+  }
+
+  /** Trades whose payment waits for the owner. */
+  awaiting(): Trade[] {
+    return [...this.trades.values()].filter((t) => t.status === "awaiting_owner");
   }
 
   /** Mirror the other side's final state (e.g. the seller learning it was paid). */
@@ -207,7 +240,7 @@ export class TradeDesk {
 
   open(): Trade[] {
     this.expire();
-    return [...this.trades.values()].filter((t) => ["open", "countered", "accepted"].includes(t.status));
+    return [...this.trades.values()].filter((t) => ["open", "countered", "accepted", "awaiting_owner"].includes(t.status));
   }
 
   private expire() {

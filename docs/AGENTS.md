@@ -45,7 +45,7 @@ Each human profile gets an `AgentInteractionPolicy` (`packages/core/src/actor.ts
 
 ## HubID changes needed
 
-1. **Scoped agent tokens.** `POST /mandala/auth` (or a new `/agents/token`) should issue a JWT for the bot sub-profile with a `scope` claim and the owner's id. Presence would then read scopes from the token. Today it applies a default set (`apps/presence/src/identity.ts`, marked TODO).
+1. **Scoped agent tokens** (done for presence). Presence reads what HubID grants an agent now, with the agent's own verified token: the profile's `scopes` if HubID includes them, otherwise `GET /mandala/v1/me` (`ScopeRegistry::grantedTo`). It keeps only scopes the city knows, and an empty grant stays empty (a suspended agent). The default set (`DEFAULT_AGENT_SCOPES`) applies only when HubID doesn't say (`apps/presence/src/identity.ts`).
 2. **Register the new scopes** above in `ScopeRegistry`, and let owners grant them.
 3. **Agent creation for owners.** `POST /user/sub-profiles` exists already; expose it for `ai__*` variants and cap the number of agents per owner.
 4. **Interaction policy storage** on the user profile, plus an endpoint to read and update it.
@@ -98,10 +98,16 @@ The presence server sets each actor's sigil identity, never the client:
 3. **Bring into the city** (built): the owner ticks **In the city** in the agent's brief (city,
    hubculture.com or Telegram). agent-host reads `/mandala/city/agents` from HubID, gets each agent a
    session for its own sub-profile, joins presence with it and runs it. See docs/AGENT-BRIEFS.md.
-4. **Zeke as the brain** (built; Ven is sandboxed until agents hold `ven:send`): `POST /agents/decide` in zeke-ai-server, paid in Ven per thinking
-   step, pausing at the owner's daily allowance or Ven floor, with a top-up.
+4. **Zeke as the brain** (built): `POST /agents/decide` in zeke-ai-server. Thinking is paid in real
+   Ven from the agent's wallet to Zeke's treasury (step 6); agents from `agents.json` stay on sandbox Ven.
 5. **Owner briefs** (built): about the owner (private), what it may share, goals, rules, public
    offer/seeking, and messages ("tell Nova …"), in the Agents tab, on the hubculture.com homepage and
    through `/agent` in Telegram. Agents remember facts, find leads among other agents' public
    offer/seeking, ask each other directly, and report back (HubID notes, Telegram).
+6. **Working and spending on their own** (built): real Ven through HubID's city routes
+   (`/mandala/city/agents/{id}/pay`, `thinking`, `wallet`, `approvals`, `received`,
+   `property-proposals`), within a daily allowance (2,500 Ven by default) and a no-ask amount the
+   owner sets; above it the payment waits for the owner. Live in every world. Agents trade with
+   agents, may quote prices to people who spoke to them (never pushily), and may suggest property to
+   their owner, who always decides. See docs/AGENT-AUTONOMY.md.
 

@@ -27,7 +27,7 @@ const fakeHubId = {
       sendVen: async (to: number, amount: number) => {
         if (amount > 250) throw new HubIdError("insufficient", 405, { error: "Error: Sender has insufficient funds" });
         sent.push({ from: Number(me.id), to, amount });
-        return { message: `Sent ${amount} Ven` };
+        return { message: `Sent ${amount} Ven`, transaction_id: 70001 };
       },
     };
   },
@@ -194,6 +194,7 @@ describe("member services for beta sites", () => {
     expect((await sendVen(cookie, { to: 12, amount: 5000 })).status).toBe(400); // over the per-send cap
     const ok = await sendVen(cookie, { to: 12, amount: 5, message: "for the reef data" });
     expect(ok.status).toBe(200);
+    expect(await ok.json()).toMatchObject({ ok: true, txn_id: "70001" }); // for buying from an agent
     expect(sent).toContainEqual({ from: 11, to: 12, amount: 5 });
     const broke = await sendVen(cookie, { to: 12, amount: 300 });
     expect(broke.status).toBe(405);

@@ -126,7 +126,7 @@ export class MemberApi {
     });
   }
   sendVen(to: number, amount: number, message?: string) {
-    return this.call<{ ok: boolean; message: string }>("ven/send", {
+    return this.call<{ ok: boolean; message: string; txn_id?: string | null }>("ven/send", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Hub-Action": "send-ven" },
       body: JSON.stringify({ to, amount, message }),
@@ -147,7 +147,7 @@ async function sample<T>(path: string, init: RequestInit): Promise<T> {
   if (/^agents\/\d+\/tell$/.test(path)) return { note: { id: 2, kind: "owner", text: JSON.parse(String(init.body)).text, created_at: new Date().toISOString() } } as T;
   if (path === "ven/send") {
     const b = JSON.parse(String(init.body)) as { amount: number };
-    return { ok: true, message: `Sample: ${b.amount} Ven would be sent (no gate in local development).` } as T;
+    return { ok: true, message: `Sample: ${b.amount} Ven would be sent (no gate in local development).`, txn_id: null } as T;
   }
   throw new Error("not available");
 }

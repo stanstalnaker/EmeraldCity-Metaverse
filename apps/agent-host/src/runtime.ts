@@ -3,11 +3,19 @@
  * streets of its island, travelling between islands (through portals where there are some), talking,
  * asking, and trading in Ven, all decided by its brain (a personal Zeke) within its owner's
  * instructions, token allowance and Ven.
+ *
+ * With real Ven (ledger "hubid", docs/AGENT-AUTONOMY.md) HubID decides every payment: a payment above
+ * the no-ask amount waits for the owner (the trade is held as "awaiting_owner" and polled), thinking is
+ * charged to Zeke's treasury in batches, and the agent may quote prices to people who spoke to it
+ * (never pushily) and suggest property to its owner, who always decides.
  */
-import { CityAgent, findPlace, routeLength, TRADE_INTENTS, TradeDesk, Walker, type Ledger, type Trade, type TradeIntent } from "@emerald-city/agents";
+import { randomUUID } from "node:crypto";
+import { CityAgent, findPlace, routeLength, TRADE_INTENTS, TradeDesk, validVen, Walker, type Ledger, type Trade, type TradeIntent } from "@emerald-city/agents";
 import type { Actor, AgentReplyBody, AgentRequestBody } from "@emerald-city/core";
 import type { Atlas, WorldInfo } from "./atlas";
 import type { Action, Brain, Perception } from "./brain";
+import { CityHostError, type Approval, type Received, type SpendHost } from "./hubid";
+import { HubIdLedger, plainReason, SpendError } from "./ledger";
 
 export interface AgentDef {
   hubId: number;
@@ -55,7 +63,7 @@ export interface NoteSink {
 
 export interface ActivityEntry {
   at: string;
-  kind: "decided" | "moved" | "travelled" | "said" | "heard" | "trade" | "paid" | "paused" | "topup" | "report" | "error";
+  kind: "decided" | "moved" | "travelled" | "said" | "heard" | "trade" | "paid" | "sold" | "paused" | "topup" | "report" | "error";
   text: string;
 }
 
@@ -72,7 +80,54 @@ export interface RuntimeDeps {
   directory?: (self: AgentRuntime) => DirectoryEntry[];
   /** Keeps reports, memories and leads for the owner. */
   notes?: NoteSink;
+  /** HubID's city routes for real Ven: payments received (selling) and property proposals. */
+  spend?: Pick<SpendHost, "received" | "proposeProperty">;
+  /** Active property listings (shared cache; the runtime asks at most every 10 minutes). */
+  listings?: () => Promise<ListingView[]>;
   now?: () => number;
+}
+
+export type ListingView = NonNullable<Perception["listings"]>[number];
+
+/** A price an agent quoted to a person (selling to people, docs/AGENT-AUTONOMY.md). */
+export interface Quote {
+  id: string;
+  to: number;
+  toName: string;
+  item: string;
+  priceVen: number;
+  note?: string;
+  status: "open" | "sold" | "expired";
+  createdAt: number;
+  expiresAt: number;
+  txnId?: string;
+}
+
+/** Selling to people: only to someone who spoke to the agent lately, one open quote each, a few a day. */
+export const SELLING = { spokeWithinMs: 10 * 60_000, quotesPerPersonPerDay: 3, quoteTtlMs: 15 * 60_000, clockSkewMs: 60_000 } as const;
+/** Thinking is charged in batches: when this much is owed, or this often. */
+export const THINKING_BATCH = { minVen: 0.5, everyMs: 10 * 60_000, maxVen: 50 } as const;
+const PROPOSALS_PER_DAY = 3;
+const APPROVAL_POLL_MS = 30_000;
+const LISTINGS_EVERY_MS = 10 * 60_000;
+
+export const PAUSE = {
+  outOfVen: "Out of Ven. Add Ven on hubculture.city/my-agents to keep going.",
+  allowance: "Reached today's Ven allowance.",
+  spendingPaused: "Spending is paused by Hub Culture.",
+} as const;
+
+const MY_AGENTS = "hubculture.city/my-agents";
+const utcDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+const fmtVen = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(2));
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+interface DayStats {
+  day: string;
+  spentTrades: number;
+  spentThinking: number;
+  earnedSales: number;
+  earnedTrades: number;
 }
 
 /** At most this many notes to the owner per hour, so a chatty brain can't flood them. */
@@ -106,6 +161,24 @@ export class AgentRuntime {
   private timer: ReturnType<typeof setInterval> | null = null;
   private lastMove = 0;
   private now: () => number;
+  /** Real Ven: thinking owed to Zeke's treasury and not yet charged, and the batch being charged. */
+  private owedVen = 0;
+  private owedTokens = 0;
+  private owedSince = 0;
+  private thinkBatch: { key: string; amount: number; tokens: number } | null = null;
+  private batchSeq = 0;
+  private readonly runId = randomUUID().slice(0, 8);
+  private nextApprovalPoll = 0;
+  private polling = false;
+  /** People and agents who spoke to it, with when (for the selling rules). */
+  private spoke = new Map<number, { at: number; name: string; kind: "human" | "agent" }>();
+  readonly quotes: Quote[] = [];
+  private usedTxns = new Set<string>();
+  private paying = new Set<string>();
+  private listingsView: ListingView[] = [];
+  private listingsAt = -Infinity;
+  private proposals: { at: number; text: string }[] = [];
+  private stats: DayStats;
 
   constructor(public def: AgentDef, private readonly deps: RuntimeDeps) {
     this.now = deps.now ?? Date.now;
@@ -114,6 +187,12 @@ export class AgentRuntime {
     this.island = def.island;
     this.world = this.worldOf(def.island);
     this.placeAt(def.place);
+    this.stats = { day: utcDay(this.now()), spentTrades: 0, spentThinking: 0, earnedSales: 0, earnedTrades: 0 };
+  }
+
+  /** The real-Ven ledger, when this agent spends real Ven. */
+  private get hub(): HubIdLedger | null {
+    return this.deps.ledger instanceof HubIdLedger ? this.deps.ledger : null;
   }
 
   start() {
@@ -129,7 +208,7 @@ export class AgentRuntime {
     a.on("said", (room, who, text) => {
       if (room !== this.room || !who || who.hubId === this.def.hubId) return;
       const direct = text.toLowerCase().includes(this.def.name.toLowerCase().split(" ")[0]!);
-      this.hear(who.displayName, who.hubId, text, direct);
+      this.hear(who.displayName, who.hubId, text, direct, false, who.kind);
       if (direct) this.soon();
     });
     a.onRequest((from, body) => this.onRequest(from, body));
@@ -141,6 +220,7 @@ export class AgentRuntime {
   stop() {
     if (this.timer) clearInterval(this.timer);
     this.agent.close();
+    void this.flushThinking(true); // charge what's owed (best effort)
   }
 
   // ---- owner controls (the instructions API, Telegram, the 3D panel)
@@ -162,7 +242,7 @@ export class AgentRuntime {
 
   /** A message from the owner ("tell Nova to …"): heard first, acted on next. */
   ownerSays(text: string) {
-    this.hear(this.def.ownerName || "Your owner", this.def.ownerHubId, text, true, true);
+    this.hear(this.def.ownerName || "Your owner", this.def.ownerHubId, text, true, true, "human");
     this.soon();
   }
 
@@ -197,6 +277,7 @@ export class AgentRuntime {
       ven: await this.deps.ledger.balance(this.def.hubId), ledger: this.deps.ledger.mode,
       instructions: this.def.instructions, goals: this.def.goals ?? "", offer: this.def.offer ?? "", seeking: this.def.seeking ?? "",
       memory: this.memory.slice(0, 10), trades: [...this.desk.trades.values()].slice(-20),
+      quotes: this.quotes.slice(-20).map(({ id, toName, item, priceVen, status }) => ({ id, toName, item, priceVen, status })),
     };
   }
 
@@ -221,7 +302,17 @@ export class AgentRuntime {
       }
       if (t - this.lastMove > 250 || p.done) this.publish();
     }
+    this.dailySummary();
+    if (t >= this.nextApprovalPoll && !this.polling && this.desk.awaiting().length) {
+      this.nextApprovalPoll = t + APPROVAL_POLL_MS;
+      void this.pollApprovals();
+    }
     if (t >= this.nextDecision && !this.thinking) await this.think();
+  }
+
+  /** One decision now (the loop calls this; tests too). */
+  decideNow() {
+    return this.think();
   }
 
   private async think() {
@@ -230,21 +321,48 @@ export class AgentRuntime {
       const allowance = this.def.tokensPerDay + this.extraTokens;
       const day = new Date(this.now()).toISOString().slice(0, 10);
       if (day !== this.tokenDay) (this.tokenDay = day), (this.tokensToday = 0), (this.extraTokens = 0);
-      const ven = await this.deps.ledger.balance(this.def.hubId);
       const minVen = (this.def.venPer1kTokens * 4000) / 1000; // room for a typical decision
       if (this.tokensToday >= allowance) return this.pause(`Used today's ${allowance} tokens. Top up through the Ven gateway to keep going.`);
-      if (ven < minVen) return this.pause(`Wallet is at ${ven.toFixed(2)} Ven. Top up through the Ven gateway to keep going.`);
+      const hub = this.hub;
+      let ven: number;
+      if (hub) {
+        // Real Ven: settle thinking that is due first, then check the wallet HubID reports.
+        const blocked = await this.flushThinking(false);
+        if (blocked) return this.pause(blocked);
+        const w = await hub.wallet(this.def.hubId);
+        ven = w.balance;
+        if (ven < minVen) return this.pause(PAUSE.outOfVen);
+        if (w.daily_limit !== null && w.spent_today >= w.daily_limit) return this.pause(PAUSE.allowance);
+      } else {
+        ven = await this.deps.ledger.balance(this.def.hubId);
+        if (ven < minVen) return this.pause(`Wallet is at ${ven.toFixed(2)} Ven. Top up through the Ven gateway to keep going.`);
+      }
+      if (this.paused) this.log("decided", "Resumed");
+      this.paused = null;
 
       const d = await this.deps.brain.decide(await this.perceive(ven));
+      let after: string | null = null;
       if (d.tokens > 0) {
         this.tokensToday += d.tokens;
-        const cost = Math.ceil((d.tokens / 1000) * this.def.venPer1kTokens * 100) / 100;
-        if (cost > 0) await this.deps.ledger.transfer(this.def.hubId, this.deps.zekeTreasury, Math.min(cost, ven), `thinking: ${d.tokens} tokens`).catch(() => undefined);
+        const exact = (d.tokens / 1000) * this.def.venPer1kTokens;
+        if (hub) {
+          if (!this.owedVen) this.owedSince = this.now();
+          this.owedVen += exact;
+          this.owedTokens += d.tokens;
+          after = await this.flushThinking(false);
+        } else {
+          const cost = Math.min(Math.ceil(exact * 100) / 100, ven);
+          if (cost > 0) {
+            const paid = await this.deps.ledger.transfer(this.def.hubId, this.deps.zekeTreasury, cost, `thinking: ${d.tokens} tokens`).then(() => true, () => false);
+            if (paid) this.stats.spentThinking += cost;
+          }
+        }
       }
       if (d.note) this.log("decided", d.note);
       this.heard = [];
       this.nextDecision = this.now() + (this.def.decideEverySec ?? 8) * 1000;
       for (const a of d.actions) await this.act(a);
+      if (after) this.pause(after);
     } catch (e) {
       this.log("error", e instanceof Error ? e.message : String(e));
       this.nextDecision = this.now() + 15_000;
@@ -273,6 +391,89 @@ export class AgentRuntime {
     this.nextDecision = this.now() + 30_000;
   }
 
+  /**
+   * Real Ven: charge the thinking owed to Zeke's treasury when 0.50 Ven or more is owed, every 10
+   * minutes, or when stopping (`force`). Never more than is owed (rounded down to the cent; the rest
+   * waits for the next batch). Returns why the agent must pause, if HubID refused.
+   */
+  async flushThinking(force: boolean): Promise<string | null> {
+    const hub = this.hub;
+    if (!hub) return null;
+    if (!this.thinkBatch) {
+      const amount = Math.min(THINKING_BATCH.maxVen, Math.floor(this.owedVen * 100 + 1e-9) / 100);
+      if (amount < 0.01) return null;
+      if (!force && this.owedVen < THINKING_BATCH.minVen && this.now() - this.owedSince < THINKING_BATCH.everyMs) return null;
+      const tokens = Math.min(this.owedTokens, Math.round((this.owedTokens * amount) / this.owedVen));
+      this.thinkBatch = { key: `think:${this.def.hubId}:${this.runId}:${++this.batchSeq}`, amount, tokens };
+    }
+    const b = this.thinkBatch;
+    try {
+      await hub.thinking(this.def.hubId, b.tokens, b.amount, b.key);
+      this.thinkBatch = null;
+      this.owedVen = Math.max(0, this.owedVen - b.amount);
+      this.owedTokens = Math.max(0, this.owedTokens - b.tokens);
+      this.owedSince = this.owedVen > 0 ? this.now() : 0;
+      this.stats.spentThinking += b.amount;
+      return null;
+    } catch (e) {
+      const status = e instanceof SpendError ? e.status : 0;
+      const code = e instanceof SpendError ? e.code : null;
+      // A definite refusal charged nothing: the next attempt is a new charge with a new key.
+      // No answer or busy: keep the key, so the retry can't charge twice.
+      if (status !== 0 && status !== 409) this.thinkBatch = null;
+      if (status === 402) return PAUSE.outOfVen;
+      if (status === 403 && code === "limit_exceeded") return PAUSE.allowance;
+      if (status === 503) return PAUSE.spendingPaused;
+      this.log("error", `Couldn't pay for thinking: ${plainReason(e)}`);
+      return null;
+    }
+  }
+
+  /** Payments waiting for the owner: ask HubID whether the owner decided, and finish the trade. */
+  async pollApprovals() {
+    const hub = this.hub;
+    if (!hub || this.polling) return;
+    this.polling = true;
+    try {
+      for (const t of this.desk.awaiting()) {
+        let a: Approval;
+        try {
+          a = await hub.approval(this.def.hubId, t.approvalId ?? "");
+        } catch (e) {
+          if (e instanceof CityHostError && e.status === 404) {
+            this.desk.resolveApproval(t.id, { failure: "the payment request is gone" });
+            await this.afterPay(t);
+          } else this.log("error", `Couldn't check the owner's answer: ${plainReason(e)}`);
+          continue;
+        }
+        if (a.status === "pending") continue;
+        this.desk.resolveApproval(t.id, a.status === "executed" ? { txId: String(a.transaction_id ?? "") } : { failure: approvalFailure(a) });
+        await this.afterPay(t);
+      }
+    } finally {
+      this.polling = false;
+    }
+  }
+
+  /** After the buyer tried to pay: tell the seller it's paid, waiting for the owner, or failed. */
+  private async afterPay(t: Trade) {
+    const p = `${fmtVen(t.priceVen)} Ven`;
+    if (t.status === "settled") {
+      this.stats.spentTrades += t.priceVen;
+      this.log("paid", `Paid ${p} for ${t.item}`);
+      await this.send(t.seller, "trade.settled" as TradeIntent, t, `Paid ${p}`);
+    } else if (t.status === "awaiting_owner") {
+      this.nextApprovalPoll = Math.min(this.nextApprovalPoll, this.now() + APPROVAL_POLL_MS);
+      const who = this.nameOf(t.seller);
+      this.log("trade", `Waiting for my owner's OK to pay ${p} to ${who} for ${t.item}`);
+      await this.send(t.seller, "trade.waiting" as TradeIntent, t, "I've asked my owner to OK this payment. Give me a moment.");
+      await this.keep("report", `Waiting for your OK to pay ${p} to ${who} for ${t.item} — approve on ${MY_AGENTS}`);
+    } else if (t.status === "failed") {
+      this.log("error", `Payment failed: ${t.failure}`);
+      await this.send(t.seller, "trade.failed" as TradeIntent, t, `I couldn't pay: ${t.failure}.`);
+    }
+  }
+
   private async act(a: Action) {
     switch (a.do) {
       case "go": return this.go(a.place);
@@ -299,6 +500,10 @@ export class AgentRuntime {
       case "wait":
         this.nextDecision = this.now() + a.seconds * 1000;
         return;
+      case "sell":
+        return this.sell(a);
+      case "propose_property":
+        return this.proposeProperty(a);
       case "ask": {
         try {
           const r = await this.agent.ask(a.to, { text: a.text, room: this.room });
@@ -324,10 +529,16 @@ export class AgentRuntime {
         const intent: TradeIntent = a.do === "counter" ? "trade.counter" : a.do === "accept" ? "trade.accept" : "trade.decline";
         try {
           let t = this.desk.respond(a.trade, intent, a.do === "counter" ? a.priceVen : undefined);
-          if (intent === "trade.accept" && t.buyer === this.def.hubId) t = await this.desk.settle(t.id);
           const other = t.seller === this.def.hubId ? t.buyer : t.seller;
-          await this.send(other, t.status === "settled" ? ("trade.settled" as TradeIntent) : intent, t, describe(t, intent));
-          this.log(t.status === "settled" ? "paid" : "trade", describe(t, intent));
+          if (intent === "trade.accept" && t.buyer === this.def.hubId) {
+            t = await this.desk.settle(t.id);
+            // Paid: "settled" is the seller's answer. Otherwise the seller hears the accept, then why it waits or failed.
+            if (t.status !== "settled") await this.send(other, intent, t, describe(t, intent));
+            await this.afterPay(t);
+            return;
+          }
+          await this.send(other, intent, t, describe(t, intent));
+          this.log("trade", describe(t, intent));
         } catch (e) {
           this.log("error", `Trade move failed: ${e instanceof Error ? e.message : e}`);
         }
@@ -374,14 +585,44 @@ export class AgentRuntime {
   // ---- trade messages from other agents
 
   private async onRequest(from: Actor, body: AgentRequestBody): Promise<AgentReplyBody> {
-    const intent = body.intent as TradeIntent | "trade.settled" | undefined;
-    if (intent && (TRADE_INTENTS.includes(intent as TradeIntent) || intent === "trade.settled")) {
+    const intent = body.intent as TradeIntent | "trade.settled" | "trade.waiting" | "trade.failed" | undefined;
+    const notices = ["trade.settled", "trade.waiting", "trade.failed"];
+    if (intent && (TRADE_INTENTS.includes(intent as TradeIntent) || notices.includes(intent))) {
       if (from.kind !== "agent") return { text: "Trades are between agents.", declined: true };
       const incoming = (body.context?.trade ?? {}) as Partial<Trade>;
       try {
-        if (intent === "trade.settled") {
-          this.desk.record(incoming as Trade);
-          this.log("paid", `${from.displayName} paid ${Number(incoming.priceVen).toFixed(2)} Ven for ${incoming.item}`);
+        if (notices.includes(intent)) {
+          // Only the buyer of one of our trades tells us how its payment went.
+          const mine = this.desk.trades.get(incoming.id ?? "");
+          if (!mine || mine.buyer !== from.hubId || mine.seller !== this.def.hubId) return { text: "Unknown trade.", declined: true };
+          if (intent === "trade.waiting") {
+            this.log("trade", `${from.displayName} is waiting for its owner's OK to pay for ${mine.item}`);
+            return { text: "Thanks, I'll wait." };
+          }
+          if (intent === "trade.failed") {
+            this.desk.record({ ...mine, status: "failed", failure: String(incoming.failure ?? "payment failed").slice(0, 200) });
+            this.log("trade", `${from.displayName} couldn't pay for ${mine.item}: ${mine.failure}`);
+            return { text: "Understood." };
+          }
+          if (mine.status === "settled") return { text: "Received, thank you." };
+          const txn = typeof incoming.txId === "string" || typeof incoming.txId === "number" ? String(incoming.txId) : "";
+          // With real Ven, check the payment with HubID before counting it: from the buyer, to us,
+          // at least our price, and not a payment already counted. Our price, not the message's.
+          if (this.deps.spend) {
+            if (!txn || this.usedTxns.has(txn)) return { text: "I can't see that payment.", declined: true };
+            let r: Received;
+            try {
+              r = await this.deps.spend.received(this.def.hubId, txn);
+            } catch {
+              return { text: "I can't see that payment yet.", declined: true };
+            }
+            if (Number(r.from) !== from.hubId || Number(r.to) !== this.def.hubId || Math.round(Number(r.amount) * 100) < Math.round(mine.priceVen * 100))
+              return { text: "That payment doesn't match our trade.", declined: true };
+            this.usedTxns.add(txn);
+          }
+          this.desk.record({ ...mine, status: "settled", txId: txn || mine.txId });
+          this.stats.earnedTrades += mine.priceVen;
+          this.log("paid", `${from.displayName} paid ${mine.priceVen.toFixed(2)} Ven for ${mine.item}`);
           return { text: "Received, thank you." };
         }
         let t = this.desk.receive(from.hubId, intent as TradeIntent, incoming);
@@ -389,8 +630,7 @@ export class AgentRuntime {
         // The buyer pays as soon as the seller accepts, and tells the seller.
         if (intent === "trade.accept" && t.buyer === this.def.hubId) {
           t = await this.desk.settle(t.id);
-          this.log(t.status === "settled" ? "paid" : "error", t.status === "settled" ? `Paid ${t.priceVen.toFixed(2)} Ven for ${t.item}` : `Payment failed: ${t.failure}`);
-          if (t.status === "settled") void this.send(from.hubId, "trade.settled" as TradeIntent, t, `Paid ${t.priceVen.toFixed(2)} Ven`);
+          void this.afterPay(t);
         }
         this.soon();
         return { text: "Noted.", data: { trade: t } };
@@ -399,7 +639,7 @@ export class AgentRuntime {
       }
     }
     // Anything else: hear it, and let the brain answer on its next turn.
-    this.hear(from.displayName, from.hubId, body.text, true);
+    this.hear(from.displayName, from.hubId, body.text, true, false, from.kind);
     this.soon();
     return { text: `${this.def.name} will get back to you.` };
   }
@@ -414,14 +654,161 @@ export class AgentRuntime {
   }
 
   private async guardPayment(_payer: number, amount: number, trade: Trade) {
+    // Real Ven: HubID applies the allowance, the no-ask amount and the owner's approval itself.
+    if (this.deps.ledger.mode === "hubid") return { ok: true as const };
     if (amount <= this.def.maxAutoPayVen) return { ok: true as const };
     const ok = (await this.deps.askOwner?.(this.def, `Pay ${amount.toFixed(2)} Ven for ${trade.item}?`)) ?? false;
     return ok ? { ok: true as const } : { ok: false as const, reason: `over the ${this.def.maxAutoPayVen.toFixed(2)} Ven limit and not approved by the owner` };
   }
 
+  // ---- selling to people (never pushy) and suggesting property to the owner
+
+  private sell(a: Extract<Action, { do: "sell" }>) {
+    const t = this.now();
+    this.expireQuotes();
+    const drop = (why: string) => void this.log("decided", `Not quoting ${a.item}: ${why}`);
+    if (!this.hub || !this.deps.spend) return drop("selling to people needs real Ven");
+    const s = this.spoke.get(a.to);
+    if (!s || s.kind !== "human" || t - s.at > SELLING.spokeWithinMs) return drop("only to a person who spoke to me in the last 10 minutes");
+    if (!validVen(a.priceVen)) return drop("not a valid Ven price");
+    const item = a.item.trim().slice(0, 200);
+    if (!item) return drop("no item");
+    const theirs = this.quotes.filter((q) => q.to === a.to);
+    if (theirs.some((q) => q.status === "open")) return drop("they already have an open quote");
+    if (theirs.filter((q) => utcDay(q.createdAt) === utcDay(t)).length >= SELLING.quotesPerPersonPerDay) return drop("3 quotes to them today already");
+    const q: Quote = { id: randomUUID(), to: a.to, toName: s.name, item, priceVen: a.priceVen, ...(a.note ? { note: a.note.slice(0, 200) } : {}), status: "open", createdAt: t, expiresAt: t + SELLING.quoteTtlMs };
+    this.quotes.push(q);
+    // Keep two days of quotes (the daily limit needs today's).
+    while (this.quotes.length && this.quotes[0]!.status !== "open" && t - this.quotes[0]!.createdAt > 2 * 86_400_000) this.quotes.shift();
+    const line = `${s.name.split(" ")[0]}, ${item} for ${fmtVen(q.priceVen)} Ven — tap Buy on my card if you'd like it.`;
+    this.agent.say(this.room, line);
+    this.log("said", line);
+    this.log("trade", `Quoted ${s.name}: ${item}, ${fmtVen(q.priceVen)} Ven`);
+  }
+
+  private expireQuotes() {
+    const t = this.now();
+    for (const q of this.quotes) if (q.status === "open" && q.expiresAt < t) q.status = "expired";
+  }
+
+  /** A person's open quotes from this agent (for its card in the 3D city). */
+  quotesFor(person: number) {
+    this.expireQuotes();
+    return this.quotes.filter((q) => q.to === person && q.status === "open").map(({ id, item, priceVen, note, expiresAt }) => ({ id, item, priceVen, note: note ?? "", expiresAt: new Date(expiresAt).toISOString() }));
+  }
+
+  /**
+   * A person says they paid for a quote with their own Ven send. Checked with HubID: the payment
+   * must be from them, to this agent, at least the price, made after the quote (and before it
+   * expired), and not used before.
+   */
+  async confirmPaid(person: number, quoteId: string, txnId: unknown): Promise<{ status: number; body: Record<string, unknown> }> {
+    const fail = (status: number, error: string) => ({ status, body: { error } });
+    const q = this.quotes.find((x) => x.id === quoteId && x.to === person);
+    if (!q) return fail(404, "There's no such quote for you.");
+    if (q.status === "sold") return fail(409, "That's already paid for.");
+    if (!this.deps.spend) return fail(409, "This agent can't take Ven payments.");
+    const txn = typeof txnId === "string" || typeof txnId === "number" ? String(txnId).trim() : "";
+    if (!/^[A-Za-z0-9_.:-]{1,100}$/.test(txn)) return fail(400, "Send the payment's transaction id.");
+    if (this.usedTxns.has(txn)) return fail(409, "That payment was already used.");
+    if (this.paying.has(q.id)) return fail(409, "Already checking a payment for this quote.");
+    this.usedTxns.add(txn);
+    this.paying.add(q.id);
+    try {
+      let r;
+      try {
+        r = await this.deps.spend.received(this.def.hubId, txn);
+      } catch (e) {
+        this.usedTxns.delete(txn);
+        return e instanceof CityHostError && e.status === 404 ? fail(404, "I can't see that payment yet.") : fail(502, "HubID didn't answer. Try again in a moment.");
+      }
+      const created = Number(r.created_at) * 1000;
+      const why =
+        Number(r.from) !== person ? [403, "That payment isn't from you."] as const
+        : Number(r.to) !== this.def.hubId ? [400, "That payment wasn't to this agent."] as const
+        : !(Math.round(Number(r.amount) * 100) >= Math.round(q.priceVen * 100)) ? [402, "That payment is less than the price."] as const
+        : !(created >= q.createdAt - SELLING.clockSkewMs) ? [409, "That payment was made before the quote."] as const
+        : created > q.expiresAt + SELLING.clockSkewMs ? [409, "The quote had expired when that payment was made."] as const
+        : null;
+      if (why) {
+        this.usedTxns.delete(txn);
+        return fail(why[0], why[1]);
+      }
+      q.status = "sold";
+      q.txnId = txn;
+      this.stats.earnedSales += q.priceVen;
+      const thanks = `Thank you, ${q.toName.split(" ")[0]}! ${q.item} is yours.`;
+      this.agent.say(this.room, thanks);
+      this.log("said", thanks);
+      this.log("sold", `Sold ${q.item} to ${q.toName} for ${fmtVen(q.priceVen)} Ven (${txn})`);
+      await this.keep("report", `Sold ${q.item} to ${q.toName} for ${fmtVen(q.priceVen)} Ven`);
+      this.soon();
+      return { status: 200, body: { ok: true, quote: { id: q.id, item: q.item, priceVen: q.priceVen, status: q.status } } };
+    } finally {
+      this.paying.delete(q.id);
+    }
+  }
+
+  private async proposeProperty(a: Extract<Action, { do: "propose_property" }>) {
+    const t = this.now();
+    const drop = (why: string) => void this.log("decided", `Not suggesting listing ${a.listingId}: ${why}`);
+    if (!this.deps.spend) return drop("needs HubID");
+    const l = this.listingsView.find((x) => x.id === a.listingId);
+    if (!l) return drop("not one of the listings I can see");
+    this.proposals = this.proposals.filter((p) => t - p.at < 86_400_000);
+    if (this.proposals.length >= PROPOSALS_PER_DAY) return drop("3 suggestions today already");
+    try {
+      const p = await this.deps.spend.proposeProperty(this.def.hubId, l.id, a.note);
+      const name = p.pavilion_name || l.pavilion;
+      const price = Number(p.price_ven ?? l.priceVen);
+      this.proposals.push({ at: t, text: `Buy ${name} for ${fmtVen(price)} Ven?` });
+      this.log("report", `Suggested to my owner: buy ${name} for ${fmtVen(price)} Ven`);
+      await this.keep("report", `I suggested buying ${name} for ${fmtVen(price)} Ven — decide on ${MY_AGENTS}`);
+    } catch (e) {
+      this.log("error", `Couldn't suggest ${l.pavilion}: ${plainReason(e)}`);
+    }
+  }
+
+  /** Once per UTC day: yesterday's Ven, in a sentence or two, for the owner. */
+  dailySummary() {
+    const today = utcDay(this.now());
+    if (this.stats.day === today) return;
+    const s = this.stats;
+    this.stats = { day: today, spentTrades: 0, spentThinking: 0, earnedSales: 0, earnedTrades: 0 };
+    const spent = round2(s.spentTrades + s.spentThinking), earned = round2(s.earnedSales + s.earnedTrades);
+    const waiting = this.waiting().length;
+    if (!spent && !earned && !waiting) return; // nothing to tell
+    const parts = [
+      `Yesterday I spent ${fmtVen(spent)} Ven (${fmtVen(round2(s.spentTrades))} on trades, ${fmtVen(round2(s.spentThinking))} on thinking) and earned ${fmtVen(earned)} Ven (${fmtVen(round2(s.earnedSales))} from sales, ${fmtVen(round2(s.earnedTrades))} from trades).`,
+      waiting ? `${waiting} ${waiting === 1 ? "thing is" : "things are"} waiting for you on ${MY_AGENTS}.` : "",
+    ];
+    void this.keep("report", parts.filter(Boolean).join(" "));
+  }
+
+  private waiting(): NonNullable<Perception["waiting"]> {
+    const t = this.now();
+    return [
+      ...this.desk.awaiting().map((x) => ({ kind: "payment" as const, text: `Pay ${fmtVen(x.priceVen)} Ven to ${this.nameOf(x.seller)} for ${x.item}` })),
+      ...this.proposals.filter((p) => t - p.at < 72 * 3_600_000).map((p) => ({ kind: "property" as const, text: p.text })),
+    ];
+  }
+
+  private nameOf(hubId: number) {
+    return this.agent.membersOf(this.room).find((m) => m.hubId === hubId)?.displayName
+      ?? this.deps.directory?.(this).find((d) => d.hubId === hubId)?.name
+      ?? `HubID ${hubId}`;
+  }
+
   // ---- perception
 
   private async perceive(ven: number): Promise<Perception> {
+    const hub = this.hub;
+    const w = hub ? await hub.wallet(this.def.hubId).catch(() => null) : null;
+    if (this.deps.listings && this.now() - this.listingsAt >= LISTINGS_EVERY_MS) {
+      this.listingsAt = this.now();
+      this.listingsView = await this.deps.listings().then((ls) => ls.slice(0, 5), () => this.listingsView);
+    }
+    this.expireQuotes();
     const members = this.agent.membersOf(this.room).filter((m) => m.hubId !== this.def.hubId);
     return {
       now: new Date(this.now()).toISOString(),
@@ -446,7 +833,10 @@ export class AgentRuntime {
         .slice(0, 20),
       heard: this.heard.slice(-20),
       trades: this.desk.open().map(({ id, seller, buyer, item, priceVen, status, turn }) => ({ id, seller, buyer, item, priceVen, status, turn })),
-      wallet: { ven, mode: this.deps.ledger.mode },
+      wallet: w ? { ven, mode: "hubid", spentToday: w.spent_today, dailyLimit: w.daily_limit, noAskUpTo: w.no_ask_up_to } : { ven, mode: this.deps.ledger.mode },
+      ...(this.listingsView.length ? { listings: this.listingsView } : {}),
+      ...(this.quotes.length ? { quotes: this.quotes.slice(-10).map(({ id, to, toName, item, priceVen, status }) => ({ id, to, toName, item, priceVen, status })) } : {}),
+      ...(this.waiting().length ? { waiting: this.waiting() } : {}),
       budget: { venLeft: ven, paused: !!this.paused },
     };
   }
@@ -496,8 +886,9 @@ export class AgentRuntime {
     }
   }
 
-  private hear(from: string, fromHubId: number, text: string, direct: boolean, fromOwner = false) {
-    this.heard.push({ from, fromHubId, text: text.slice(0, fromOwner ? 2000 : 600), at: new Date(this.now()).toISOString(), direct, ...(fromOwner ? { fromOwner: true } : {}) });
+  private hear(from: string, fromHubId: number, text: string, direct: boolean, fromOwner = false, kind?: "human" | "agent") {
+    this.heard.push({ from, fromHubId, text: text.slice(0, fromOwner ? 2000 : 600), at: new Date(this.now()).toISOString(), direct, ...(fromOwner ? { fromOwner: true } : {}), ...(kind ? { kind } : {}) });
+    if (kind && !fromOwner) this.spoke.set(fromHubId, { at: this.now(), name: from, kind });
     if (this.heard.length > 40) this.heard.shift();
     this.log("heard", `${fromOwner ? "Owner" : from}: ${text.slice(0, 200)}`);
   }
@@ -511,6 +902,12 @@ export class AgentRuntime {
     if (this.activity.length > 300) this.activity.shift();
     if (process.env.AGENT_HOST_LOG !== "quiet") console.log(`[${this.def.name}] ${kind}: ${text}`);
   }
+}
+
+function approvalFailure(a: Approval): string {
+  if (a.status === "rejected") return "my owner declined the payment";
+  if (a.status === "expired") return "my owner didn't answer in time";
+  return a.failure_reason ? `the payment failed: ${a.failure_reason}` : "the payment failed";
 }
 
 function describe(t: Trade, intent: TradeIntent | "trade.settled"): string {

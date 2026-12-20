@@ -250,7 +250,9 @@ export function startGate(o: GateOptions) {
             if (sendLimited(s.hubId)) return json(res, req, 429, { error: "That's a lot of sends. Please wait a few minutes." });
             const r = await member.sendVen(to, amount, message);
             console.info(`beta-gate: HubID ${s.hubId} sent ${amount} Ven to ${to}`);
-            return json(res, req, 200, { ok: true, message: r?.message ?? `Sent ${amount} Ven.` });
+            // The transaction id lets the 3D city prove a purchase from an agent (agent-host checks it with HubID).
+            const txn = r?.transaction_id ?? r?.txn_id;
+            return json(res, req, 200, { ok: true, message: r?.message ?? `Sent ${amount} Ven.`, txn_id: txn === undefined || txn === null ? null : String(txn) });
           }
           return json(res, req, 404, { error: "not_found" });
         } catch (err) {

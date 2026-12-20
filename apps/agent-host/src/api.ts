@@ -8,7 +8,14 @@
  *   POST /agents/:id/topup             { ven?, tokens? }   the Ven gateway
  *   GET  /ledger                       sandbox balances and transactions (sandbox mode only)
  *
- * Auth: Authorization: Bearer <owner's HubID token>. In production the token is checked with
+ * Buying from an agent (any signed-in member, for themselves only; the person is always the
+ * token's, never the body's):
+ *
+ *   GET  /agents/:id/quotes                     my open quotes from that agent
+ *   POST /agents/:id/quotes/:quoteId/paid       { txn_id }  after paying with my own Ven send;
+ *                                               checked with HubID before it counts
+ *
+ * Auth: Authorization: Bearer <member's HubID token>. In production the token is checked with
  * HubID (GET /user); in development "human:<id>:<name>" tokens are accepted, as in presence.
  */
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -92,6 +99,25 @@ export function startApi(o: { port: number; runtimes: Map<number, AgentRuntime>;
       const mine = [...o.runtimes.values()].filter((r) => r.def.ownerHubId === owner);
       return json(req, res, 200, { items: await Promise.all(mine.map((r) => r.status())) });
     }
+    // Buying from an agent: any verified member, for themselves.
+    const qm = /^\/agents\/(\d+)\/quotes(?:\/([0-9a-f-]{36})\/paid)?$/.exec(url.pathname);
+    if (qm) {
+      const seller = o.runtimes.get(Number(qm[1]));
+      if (!seller) return json(req, res, 404, { error: "not_found" });
+      if (!qm[2] && req.method === "GET") {
+        return json(req, res, 200, {
+          agent: { hubId: seller.def.hubId, name: seller.def.name, kind: "agent", ownerHubId: seller.def.ownerHubId, ownerName: seller.def.ownerName ?? "" },
+          items: seller.quotesFor(owner),
+        });
+      }
+      if (qm[2] && req.method === "POST") {
+        const b = await readBody(req);
+        const r = await seller.confirmPaid(owner, qm[2], b.txn_id);
+        return json(req, res, r.status, r.body);
+      }
+      return json(req, res, 405, { error: "method" });
+    }
+
     const m = /^\/agents\/(\d+)\/(activity|instructions|topup)$/.exec(url.pathname);
     const rt = m ? o.runtimes.get(Number(m[1])) : undefined;
     if (!m || !rt) return json(req, res, 404, { error: "not_found" });

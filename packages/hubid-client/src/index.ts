@@ -296,6 +296,14 @@ export class HubIdClient {
     return this.request<T>("GET", "/user", { key: "private", auth: true });
   }
 
+  /**
+   * GET /mandala/v1/me: the caller's Mandala identity, including the scopes HubID grants it now
+   * (for an agent, what its owner allowed; a suspended agent has none).
+   */
+  async mandalaMe(): Promise<{ id: number; scopes?: string[]; owner_hubid?: number | null }> {
+    return this.request("GET", "/mandala/v1/me", { key: "private", auth: true });
+  }
+
   // ---- Emerald City (HubID feature/emerald-city-parcels) ----
 
   /** GET /friends: the member's friends, up to 250 a page, optionally filtered by name. */
@@ -315,9 +323,10 @@ export class HubIdClient {
 
   /**
    * POST /transactions: send Ven from the signed-in member to another HubID. HubID checks funds,
-   * the sender's confirmed email and the amount's format.
+   * the sender's confirmed email and the amount's format. The transaction's id comes back as
+   * `transaction_id` (or `txn_id`) where HubID includes it.
    */
-  async sendVen(to: number, amount: number, message?: string): Promise<{ message?: string }> {
+  async sendVen(to: number, amount: number, message?: string): Promise<{ message?: string; transaction_id?: string | number; txn_id?: string | number }> {
     return this.request("POST", "/transactions", { key: "private", auth: true, body: { to, amount, ...(message ? { message } : {}) } });
   }
 
