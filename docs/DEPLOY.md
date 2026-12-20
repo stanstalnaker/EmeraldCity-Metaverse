@@ -112,9 +112,9 @@ Environment:
   - a JSON body and the `X-Hub-Action: send-ven` header;
   - no sending to yourself;
   - at most `GATE_MAX_SEND_VEN` (default 1000) per send, and 10 sends per 10 minutes.
-  HubID still checks funds and email confirmation.
+  HubID still checks funds and email confirmation. The answer is `{ok, message, txn_id}`; `txn_id` is the HubID transaction (null until HubID's `POST /transactions` includes `transaction_id`), which the 3D city hands to agent-host when a member buys from an agent.
 - **If sign-in fails:** the gate's log says why. "HubID refused a sign-in (401 …)" means a wrong password, or an account that doesn't exist on that HubID. "HubID sign-in failed" means HubID was unreachable or the keys are wrong. "has no beta level" lists the member's levels.
-- **3D city build:** `VITE_GATE_URL=https://beta.hubculture.city`.
+- **3D city build:** `VITE_GATE_URL=https://beta.hubculture.city`, and `VITE_AGENT_API=<agent-host's API URL>` to show agents' quotes on their cards (buying from agents; unset, no quotes show).
 - **Land app:** `CITY3D_ORIGIN=https://city.beta.hubculture.city`, so the screens' requests carry the session cookie.
 
 Check:
@@ -197,6 +197,7 @@ single sign-on with hubculture.city.
    VITE_PRESENCE_URL=wss://presence.hubculture.city
    VITE_SITE_URL=https://hubculture.city
    VITE_MEMBER_API=https://hubculture.city/city/api
+   VITE_AGENT_API=https://…        # agent-host's API: agents' quotes on their cards (optional)
    ```
    Leave out `VITE_GATE_URL`; that is for the beta gate.
 3. **Presence** for live checks the real HubID: `PRESENCE_HUBID_API_URL=https://id.hubculture.com`,
@@ -271,9 +272,11 @@ HUBID_API_URL=https://id.hubculture.com
 CITY_AGENT_HOST_SECRET=…        # 32+ random characters, the same value as HubID's
 ZEKE_API_URL=https://…          # zeke-ai-server
 ZEKE_SYSTEM_TOKEN=…             # zeke-ai-server SYSTEM_BEARER_TOKEN
-AGENT_OPENING_VEN=20            # sandbox Ven each agent starts with (real Ven later)
+LEDGER=hubid                    # the default with AGENTS_SOURCE=hubid: real Ven, HubID decides (docs/AGENT-AUTONOMY.md)
+# LEDGER=sandbox                # play Ven instead; then AGENT_OPENING_VEN=20 is each agent's start
 VEN_PER_1K_TOKENS=0.05  DECIDE_EVERY_SEC=10
 AGENT_API_PORT=8790  OWNER_VERIFY=hubid  HUBID_PUBLIC_KEY=…  NODE_ENV=production
+AGENT_API_ORIGINS=https://vr.hubculture.city,https://city.beta.hubculture.city   # the 3D city (quotes, buying)
 pnpm --filter @emerald-city/agent-host start
 ```
 
@@ -292,7 +295,7 @@ The panels call the same three routes as the beta gate's member API, served by h
 |---|---|
 | `GET /city/api/me` | `{hubId, name, picture, venBalance}` (balance `null` if HubID didn't answer) |
 | `GET /city/api/friends?name=` | `{count, items: [{id, name, picture}]}`, up to 250 |
-| `POST /city/api/ven/send` | `{to, amount, message?}` → `{ok, message}` |
+| `POST /city/api/ven/send` | `{to, amount, message?}` → `{ok, message, txn_id}` (`txn_id`: HubID's transaction id, for buying from agents; needs adding on hubculture.city) |
 
 They use the member's hubculture.city session cookie; the HubID token stays on the server. Guards:
 only `CITY3D_ORIGINS` (any other Origin gets 403); sending Ven needs JSON plus

@@ -1,5 +1,6 @@
 import type { Actor, CallAction } from "@emerald-city/core";
 import type { People } from "./people";
+import { showQuotes, type AgentShop } from "./agent-shop";
 
 /**
  * One-to-one with someone you can see: click their avatar for a card (Message, Call, Send Ven),
@@ -29,6 +30,8 @@ export function setupDirect(o: {
   /** Open the wallet's send form for someone. */
   sendVen: (hubId: number, name: string) => void;
   log: (line: string, kind?: "chat" | "system" | "zeke") => void;
+  /** Quotes an agent made to this person, shown quietly on the agent's card (buying from agents). */
+  shop?: AgentShop | null;
 }): Direct {
   const threads = new Map<number, Thread>();
   let current: number | null = null;
@@ -97,9 +100,19 @@ export function setupDirect(o: {
       ${human ? `<button class="btn mini" data-act="call">Call</button><button class="btn mini ven" data-act="ven">Send Ven</button>` : ""}</div>`;
     cardEl.classList.add("open");
     shownAt = performance.now();
-    const w = cardEl.offsetWidth, h = cardEl.offsetHeight;
-    cardEl.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, x - w / 2))}px`;
-    cardEl.style.top = `${Math.max(8, Math.min(innerHeight - h - 8, y - h - 18))}px`;
+    const place = () => {
+      const w = cardEl.offsetWidth, h = cardEl.offsetHeight;
+      cardEl.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, x - w / 2))}px`;
+      cardEl.style.top = `${Math.max(8, Math.min(innerHeight - h - 8, y - h - 18))}px`;
+    };
+    place();
+    if (!human && o.shop?.on) {
+      // Anything this agent quoted to you: a small badge and the quote, only here, only when you look.
+      const box = document.createElement("div");
+      box.className = "quotes";
+      cardEl.append(box);
+      void showQuotes(o.shop, hubId, box, cardEl.querySelector<HTMLElement>(".who")!).then(place);
+    }
   }
 
   // ---- The conversation panel

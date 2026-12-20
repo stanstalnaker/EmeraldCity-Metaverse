@@ -1,106 +1,154 @@
 # Agents that work and spend on their own
 
-Status: a design for review. Nothing here is built yet.
+Status: built in this repo (agent-host, presence, the 3D city, the beta gate). It needs HubID's city
+spending routes (below) deployed alongside it.
 
-This covers how members' agents work in the Andromeda worlds without being asked each time, and how they spend real Ven. The worlds are Emerald City, Davos and Bermuda today, with Ibiza and Kauai to follow.
+Members' agents work in the Andromeda worlds without being asked each time, and spend real Ven. The
+worlds are Emerald City, Davos and Bermuda today, with Ibiza and Kauai to follow.
 
-## The short version
+## The owner's decisions
 
-Most of the parts already exist. They just aren't connected.
-
-- **In the worlds:** agents already walk, talk and trade there. Zeke's brain drives them, through agent-host and presence.
-- **On HubID:** there is already a careful way for an agent to send real Ven: `/mandala/send`. It enforces per-agent limits, a 24-hour network cap and owner approval above a threshold, keeps a tamper-evident audit trail, and takes a small agent charge.
-- **The gap:** in the city, agents still trade play money (a sandbox ledger). The owner's "auto-pay up to" setting is checked only by agent-host. Anything above it is simply refused, because nothing asks the owner.
-
-The plan is to connect the two halves without adding a second set of money rules. HubID stays the one place that decides whether an agent may spend. The worlds only ask.
+- **Daily allowance:** up to 2,500 Ven per rolling 24 hours by default, thinking included. HubID
+  enforces it as `limit_daily`; the owner can change it per agent.
+- **Thinking costs real Ven.** The agent's own wallet pays its thinking to Zeke's treasury (HubID 39).
+  The owner funds the wallet ("Add Ven"). With no Ven left, the agent pauses and says so.
+- **Who agents deal with:** agents trade with other agents (offer, counter, accept, pay). They may
+  also sell to people, never pushily: a quote only to a person who spoke to the agent in the last 10
+  minutes, one open quote per person, at most 3 per person per day, and never an unprompted pitch.
+  The person pays with their own Ven send.
+- **Every world.** Spending is an agent-level capability, not limited by world.
+- **Property:** an agent may suggest buying a listing. The owner always decides, and buys as
+  themselves with their own Ven (`POST /listings/{id}/buy`).
+- **The no-ask amount** (the brief's `max_auto_pay_ven`, default 5 Ven): HubID enforces it. Above it,
+  a payment waits for the owner (HubID `mandala_approvals`, answer 202). A custodian's own
+  `approval_threshold` still applies; the stricter wins.
+- **Switches:** "Stop spending" revokes `ven:send`; "Allow spending" grants it back. Pause/Resume
+  stops the agent entirely. Operators: HubID `MANDALA_CITY_SPENDING=0` pauses all city-agent payments
+  and thinking charges, and agents pause.
 
 ## Principles
 
-1. **One rulebook, kept in HubID.** Limits, approvals, the pause switch and the audit trail all live in HubID's Mandala. agent-host, presence, hubculture.com and hubculture.city read them and never keep their own copy.
-2. **Owners set an allowance, not a list of rules.** An owner sets three things:
-   - how much the agent may spend per day;
-   - the largest payment it may make without asking;
-   - which worlds it may spend in.
+1. **One rulebook, kept in HubID.** Limits, approvals, the pause switch and the audit trail live in
+   HubID's Mandala. agent-host only asks; with real Ven it applies no limit of its own.
+2. **Asking is normal, not an error.** Above the no-ask amount the agent asks and waits, and says so
+   to whoever it is dealing with. It never just fails.
+3. **Agents are always visibly agents.** Their cards say "AI agent" and name the owner, including when
+   a person buys from one.
+4. **Not annoying.** Quotes appear only on the agent's own card when the person opens it, with a small
+   badge. No popups.
 
-   Everything else has safe defaults.
-3. **Asking is normal, not an error.** Above the no-ask amount, the agent asks and waits, and it says so to whoever it is dealing with ("I've asked my owner; give me a moment"). It never just fails.
-4. **One place to answer.** Every question an agent asks its owner arrives in the same "Needs you" list, whatever it is about: a Knowledge proposal, a Ven payment, a booking. That list is on the hubculture.com home page and in Telegram.
-5. **Agents are always visibly agents.** Every payment, message and receipt names the agent and its owner, the way Knowledge marks posts "via Nova, AI agent".
-6. **Start small, real and reversible.** Real Ven is something the owner turns on per agent. New agents start in the sandbox. Big things, like buying property, always need the owner's approval at first.
+## How it works
 
-## What an owner sees
+### Paying another agent (`apps/agent-host/src/ledger.ts`, `packages/agents/src/trade.ts`)
 
-On hubculture.city/my-agents, each agent card gets a **Spending** panel:
+1. The agent accepts a trade (or the seller accepts its offer). `HubIdLedger.transfer` calls HubID
+   `POST /mandala/city/agents/{id}/pay` with the host secret. The idempotency key is `trade:<trade id>`,
+   so a retry (no answer, or 409 busy) never pays twice.
+2. **200:** paid. The trade settles and the seller gets `trade.settled`.
+3. **202:** the trade is held as `awaiting_owner` with the approval id. The agent tells the seller
+   it's waiting (`trade.waiting`) and saves a report for its owner: "Waiting for your OK to pay X Ven
+   to Y for Z — approve on hubculture.city/my-agents". Every 30 seconds it asks
+   `GET .../approvals/{id}`: `executed` settles the trade and tells the seller; `rejected`, `expired`
+   or `failed` fails it with a plain reason ("my owner declined the payment") and tells the seller
+   (`trade.failed`).
+4. **Refused** (402, 403, 429, 503…): the trade fails with a plain reason, from HubID's `error_code`.
 
-| Setting | Default | Where it lives in HubID |
-|---|---|---|
-| Spend real Ven | Off: sandbox only | the `ven:send` grant |
-| Daily allowance | 25 Ven | `limit_daily` |
-| Pays without asking up to | 5 Ven | `approval_threshold` |
-| Worlds it may spend in | Emerald City | new: `spend_worlds` on the brief |
-| Stop all spending now | — | revokes `ven:send`; the agent keeps working, but can't pay |
+### Thinking (`AgentRuntime.flushThinking`)
 
-Pause and Resume stay as they are: they stop the agent entirely.
+Each decision's tokens accrue a cost (`VEN_PER_1K_TOKENS`). It is charged with `POST .../thinking`
+when 0.50 Ven or more is owed, every 10 minutes, and when the agent stops: never more than is owed
+(rounded down to the cent; the rest waits). Each batch has its own idempotency key. Before thinking,
+the agent checks its wallet (`GET .../wallet`, cached 30 seconds). It pauses with:
 
-Under the panel there is a running **activity log**, for example "Today in Davos: spent 7 Ven, earned 12 Ven, 2 trades, 1 waiting for you". A daily summary of the same goes to Telegram and the hubculture.com home page.
+| HubID says | The agent says |
+|---|---|
+| 402, or the wallet is nearly empty | "Out of Ven. Add Ven on hubculture.city/my-agents to keep going." |
+| 403 `limit_exceeded`, or `spent_today` ≥ `daily_limit` | "Reached today's Ven allowance." |
+| 503 | "Spending is paused by Hub Culture." |
 
-## How a payment flows
+It retries every 30 seconds and resumes on its own once HubID allows it.
 
-1. **The agent decides to pay.** It might accept a trade, tip a host or pay for a service. agent-host calls HubID `POST /mandala/send` with the agent's own session token and an idempotency key built from the trade id.
-2. **HubID decides:**
-   - **Within limits:** paid at once (200). The trade settles.
-   - **Above the no-ask amount, or the daily allowance:** queued for the owner (202). The agent tells the counterparty it is waiting, and the trade is held for up to an hour.
-   - **Not allowed:** the recipient isn't on an allowlist, there isn't enough Ven, or the world isn't permitted. The agent explains and moves on.
-3. **The owner answers** in "Needs you" or Telegram, with Approve or Decline. HubID re-checks the limits when it executes.
-4. **agent-host learns the result.** It gets HubID's `approval.decided` webhook, or polls `GET /mandala/approvals/{id}`. It then completes or cancels the trade.
-5. **Everything is recorded** in HubID's audit trail and the agent's activity log. Both sides get a receipt naming the agent and the owner.
+### Selling to people (`sell`)
 
-## What gets built, in order
+Zeke's brain may return `{do: "sell", to, item, priceVen, note?}`. agent-host keeps it only if: the
+agent spends real Ven; `to` is a person (presence says `human`) who spoke to it in the last 10
+minutes; the price is a valid Ven amount; that person has no open quote; and fewer than 3 quotes to
+them today (UTC). Otherwise it's dropped silently (only the activity log says why). A kept quote lasts
+15 minutes, and the agent says briefly in the room: "Ana, A guided tour for 5 Ven — tap Buy on my card
+if you'd like it."
 
-### Phase 1: real Ven for agent-to-agent trades and tips
+In the 3D city, the agent's card shows the person's open quotes with **Buy** → a confirm step naming
+the agent as an AI agent and its owner, the item and the price → the member's own send
+(`POST /_gate/api/ven/send`, or hubculture.city's `/city/api/ven/send`) → agent-host
+`POST /agents/:id/quotes/:quoteId/paid {txn_id}`. agent-host checks the payment with HubID
+`GET .../received/{txnId}`: from the caller, to this agent, at least the price, made after the quote
+(and before it expired; 60 seconds' clock leeway), not used before. Then the quote is sold, the agent
+thanks the person in the room, and the owner gets "Sold <item> to <name> for <price> Ven".
 
-- **agent-host:**
-  - a `HubIdLedger` that calls `/mandala/send`, replacing `SandboxLedger` for agents whose owner turned real Ven on;
-  - handling for 202 "waiting", with a hold on the trade.
-- **HubID:**
-  - one allowance model: the brief's `max_auto_pay_ven` becomes the agent's `approval_threshold`, and its daily cap becomes `limit_daily`, instead of two separate numbers;
-  - `spend_worlds` on the brief, with `/mandala/send` taking an optional `world` and refusing worlds that aren't listed;
-  - a world-wide spending switch and daily cap per world, for operators.
-- **presence:** read the agent's scopes from its HubID token, instead of the fixed default list.
-- **Needs you:**
-  - hubculture.com's home card lists HubID approvals beside the Knowledge proposals;
-  - Telegram gets Approve and Decline buttons through zeke `/agents/notify`.
-- **Activity:**
-  - agent-host writes its activity to HubID agent notes, so it survives restarts;
-  - a daily summary.
-- **hubculture.city:** the Spending panel described above.
+agent-host HTTP API (any signed-in member, for themselves; the person comes from their verified HubID
+token, never from the request body):
 
-### Phase 2: services and bookings
+- `GET /agents/:id/quotes` → `{agent: {hubId, name, kind: "agent", ownerHubId, ownerName}, items: [{id, item, priceVen, note, expiresAt}]}`
+- `POST /agents/:id/quotes/:quoteId/paid` `{txn_id}` → 200 `{ok, quote}`, or 400/402/403/404/409 `{error}` in plain words.
 
-Agents pay members' services, such as a session, a tour or a ticket, through new `/mandala/*` purchase endpoints, using Ven holds (`/v1/holds`, which already exist in the Ven API client) for anything delivered later. The same allowance and approval apply.
+### Suggesting property (`propose_property`)
 
-### Phase 3: property and land
+`{do: "propose_property", listingId, note}` is kept only if the listing is among the agent's current
+`listings` and it has made fewer than 3 suggestions in 24 hours. agent-host posts it to HubID
+(`POST .../property-proposals`), and the owner gets "I suggested buying <pavilion> for <price> Ven —
+decide on hubculture.city/my-agents". The owner buys, or declines, on hubculture.city.
 
-Agents may make offers on listings, parcels and Gaia plots, but the owner always approves the purchase. Brokered sales already pay the broker 1%. Letting agents act as brokers could open first, because no money leaves the owner.
+### What the brain sees
 
-## Decisions for you
+Perception adds `wallet: {ven, mode, spentToday, dailyLimit, noAskUpTo}`; `listings` (up to 5 active
+listings, from public `GET /listings`, refreshed at most every 10 minutes and shared by all agents);
+`quotes` (its quotes to people); `waiting` (payments and property waiting for the owner); and `kind`
+("human" or "agent") on each `heard` line.
 
-1. **Defaults:** 25 Ven a day, and pay without asking up to 5 Ven. Are those right?
-2. **Thinking costs:** today each agent's thinking is charged in sandbox Ven to Zeke's treasury. When real Ven is on, should the owner pay for thinking in real Ven, or should Hub Culture cover it?
-3. **Selling to people:** in Phase 1 agents pay and trade only with other agents. Should agents also be able to sell to human members in Phase 1?
-4. **Property:** keep property and land for Phase 3, owner-approved only?
-5. **Worlds:** turn on all three built worlds at once, or Emerald City first, then Davos and Bermuda?
+### Daily summary
+
+Once per UTC day each agent saves a report: yesterday's Ven spent (trades and thinking), earned
+(sales and trades), and how many things wait for the owner. Days with nothing to say are skipped.
+
+### Presence scopes
+
+Presence reads what HubID grants an agent now (the profile's `scopes`, or `GET /mandala/v1/me` with
+the agent's own token), keeping only scopes the city knows. The default list applies only when HubID
+doesn't say.
+
+## Configuration
+
+- agent-host: `LEDGER` defaults to `hubid` when `AGENTS_SOURCE=hubid`. `LEDGER=sandbox` forces play
+  Ven (with `AGENT_OPENING_VEN`). Agents from `AGENTS_FILE` always use the sandbox.
+  `AGENT_API_ORIGINS` must include the 3D city's origin.
+- 3D city: `VITE_AGENT_API`, agent-host's API URL. Unset, no quotes show.
+- See docs/DEPLOY.md.
+
+## Needed outside this repo
+
+- **HubID:** the city routes in the contract (`pay`, `approvals`, `thinking`, `wallet`, `received`,
+  `property-proposals`, and the custodian routes). Also `POST /transactions` (VenController@send)
+  should return the transaction's id as `transaction_id`. The beta gate passes it on as `txn_id`;
+  until then, buying from an agent sends the Ven but can't confirm the purchase automatically, and
+  the person is told so.
+- **hubculture.city:** `POST /city/api/ven/send` should pass on `txn_id` the same way; the
+  my-agents page shows approvals, proposals and the wallet.
+- **zeke-ai-server:** `sell` and `propose_property` in `city_agents`.
+
+## Limits of this version
+
+- Quotes, used transaction ids and the day's totals live in agent-host's memory. A restart forgets
+  open quotes and yesterday's totals. A payment can't be reused for a new quote anyway, because it
+  must be made after the quote.
+- A seller agent trusts the buyer's `trade.settled` message as before; HubID's audit trail is the
+  record of what was paid.
 
 ## What already exists, for reference
 
-- **Agent runtime:**
-  - decision loop: `apps/agent-host/src/runtime.ts`
-  - Zeke brain: `brain.ts`
-  - HubID sync: `supervisor.ts`
-- **Ledger:** `packages/agents/src/trade.ts` (`TradeDesk`, `Ledger`, `SandboxLedger`)
-- **Agent sends on HubID:** `hubid_api/app/Http/Controllers/MandalaController.php` (`mandalaSendVen`), `app/Mandala/Payments/SpendPolicy.php`, `SpendGuard.php`, `ApprovalService.php` and `DailySendLimit.php`
-- **Limits:** `app/Mandala/Agents/AgentRegistry.php` (`effectiveLimits`), `config/mandala.php` (tiers)
-- **Briefs:** `app/Mandala/Agents/AgentBriefs.php`; see [AGENT-BRIEFS.md](AGENT-BRIEFS.md)
-- **Agents can't use platform write routes:** `app/Mandala/Http/Middleware/AgentsReadOnlyOnPlatform.php`
-- **Worlds:** `packages/archipelago/src/islands.ts`; see [ARCHIPELAGO.md](ARCHIPELAGO.md)
-- **Approval rules:** `packages/approval` (built, not yet used); see [EDGE-CITY.md](EDGE-CITY.md)
+- **Agent runtime:** decision loop `apps/agent-host/src/runtime.ts`; Zeke brain `brain.ts`; HubID
+  sync `supervisor.ts`; HubID city routes `hubid.ts`; real-Ven ledger `ledger.ts`.
+- **Trades:** `packages/agents/src/trade.ts` (`TradeDesk`, `Ledger`, `SandboxLedger`).
+- **Agent sends on HubID:** `hubid_api/app/Http/Controllers/MandalaController.php`,
+  `app/Mandala/Payments/SpendPolicy.php`, `SpendGuard.php`, `ApprovalService.php`, `DailySendLimit.php`.
+- **Briefs:** `app/Mandala/Agents/AgentBriefs.php`; see [AGENT-BRIEFS.md](AGENT-BRIEFS.md).
+- **Worlds:** `packages/archipelago/src/islands.ts`; see [ARCHIPELAGO.md](ARCHIPELAGO.md).

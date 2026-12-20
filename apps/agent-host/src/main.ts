@@ -1,25 +1,30 @@
 /**
- * Agent host: runs the Mandala agents listed in AGENTS_FILE in the worlds.
+ * Agent host: runs Mandala agents in the worlds: members' agents from HubID, and any in AGENTS_FILE.
  *
  *   PRESENCE_URL=wss://presence.hubculture.city
  *   AGENTS_SOURCE=hubid | file          hubid: every agent whose owner put it in the city (docs/AGENT-BRIEFS.md)
  *     HUBID_API_URL=…  CITY_AGENT_HOST_SECRET=…   (hubid source; server only)
- *     AGENT_OPENING_VEN=20              sandbox Ven each HubID agent starts with
  *   AGENTS_FILE=agents.json            definitions (see AgentDef); tokens are the agents' own (file source,
  *                                       and alongside hubid when the file exists)
  *   BRAIN=zeke | script                 zeke: ZEKE_API_URL + ZEKE_SYSTEM_TOKEN (default when set)
- *   LEDGER=sandbox                      (hubid once agents hold ven:send)
- *   ZEKE_TREASURY_HUBID=39              where thinking is paid
+ *   LEDGER=hubid | sandbox              for HubID agents. Default hubid with AGENTS_SOURCE=hubid: real Ven,
+ *                                       HubID decides limits and approvals, thinking is charged in real
+ *                                       Ven, agents may sell to people and suggest property
+ *                                       (docs/AGENT-AUTONOMY.md). LEDGER=sandbox forces play money.
+ *                                       Agents from AGENTS_FILE always use the sandbox.
+ *     AGENT_OPENING_VEN=20              sandbox Ven each HubID agent starts with (LEDGER=sandbox only)
+ *   ZEKE_TREASURY_HUBID=39              where sandbox thinking is paid (HubID picks the treasury for real Ven)
  *   AGENT_API_PORT=8790  AGENT_API_ORIGINS=https://vr.hubculture.city
  *   OWNER_VERIFY=hubid  HUBID_API_URL=...  HUBID_PUBLIC_KEY=...   (dev accepts human:<id> tokens)
  */
 import { existsSync, readFileSync } from "node:fs";
-import { SandboxLedger } from "@emerald-city/agents";
+import { SandboxLedger, type Ledger } from "@emerald-city/agents";
 import { loadAtlas } from "./atlas";
 import { ScriptBrain, ZekeBrain, type Action, type Brain } from "./brain";
-import { AgentRuntime, type AgentDef } from "./runtime";
+import { AgentRuntime, type AgentDef, type ListingView } from "./runtime";
 import { devOwners, hubIdOwners, startApi } from "./api";
-import { HubIdCityHost } from "./hubid";
+import { HubIdCityHost, type SpendHost } from "./hubid";
+import { HubIdLedger } from "./ledger";
 import { Supervisor } from "./supervisor";
 
 type FileDef = AgentDef & { openingVen?: number; script?: Action[]; rules?: { floorVen?: number; ceilingVen?: number; loop?: boolean } };
@@ -35,12 +40,14 @@ if (useZeke && !(zekeUrl && zekeToken)) throw new Error("BRAIN=zeke needs ZEKE_A
 
 const runtimes = new Map<number, AgentRuntime>();
 let supervisor: Supervisor | null = null;
-const launch = (d: FileDef) => {
+const launch = (d: FileDef, real?: { ledger: Ledger; spend: SpendHost; listings: () => Promise<ListingView[]> }) => {
   const brain: Brain = useZeke ? new ZekeBrain(zekeUrl!, zekeToken!) : new ScriptBrain(d.script ?? [], d.rules);
   return new AgentRuntime(d, {
     atlas,
     brain,
-    ledger,
+    ledger: real?.ledger ?? ledger,
+    spend: real?.spend,
+    listings: real?.listings,
     presenceUrl: process.env.PRESENCE_URL ?? "ws://localhost:8787",
     zekeTreasury: Number(process.env.ZEKE_TREASURY_HUBID ?? 39),
     directory: (self) => supervisor?.directory(self) ?? [],
@@ -52,18 +59,37 @@ for (const d of defs) runtimes.set(d.hubId, launch(d));
 if (source === "hubid") {
   const apiUrl = process.env.HUBID_API_URL, secret = process.env.CITY_AGENT_HOST_SECRET ?? "";
   if (!apiUrl || !secret) throw new Error("AGENTS_SOURCE=hubid needs HUBID_API_URL and CITY_AGENT_HOST_SECRET");
+  const host = new HubIdCityHost(apiUrl, secret);
+  const ledgerMode = process.env.LEDGER ?? "hubid";
+  if (ledgerMode !== "hubid" && ledgerMode !== "sandbox") throw new Error("LEDGER must be hubid or sandbox");
+  const real = ledgerMode === "hubid" ? { ledger: new HubIdLedger(host), spend: host, listings: sharedListings(host) } : undefined;
   const openingVen = Number(process.env.AGENT_OPENING_VEN ?? 20);
   supervisor = new Supervisor({
-    host: new HubIdCityHost(apiUrl, secret),
+    host,
     runtimes,
     defaults: { venPer1kTokens: Number(process.env.VEN_PER_1K_TOKENS ?? 0.05), decideEverySec: Number(process.env.DECIDE_EVERY_SEC ?? 10) },
     launch: (d) => {
-      // Sandbox Ven to start with (real Ven once agents hold ven:send).
-      if (ledger.mode === "sandbox" && openingVen > 0) void ledger.balance(d.hubId).then((v) => v === 0 && ledger.credit(d.hubId, openingVen, "opening balance"));
+      if (real) return launch(d, real); // real Ven: the owner funds the wallet ("Add Ven")
+      // LEDGER=sandbox: play Ven to start with.
+      if (openingVen > 0) void ledger.balance(d.hubId).then((v) => v === 0 && ledger.credit(d.hubId, openingVen, "opening balance"));
       return launch(d);
     },
     notify: zekeUrl && zekeToken ? notifyOwner(zekeUrl, zekeToken) : undefined,
   }).start();
+}
+
+/** Active listings, shared by all agents, asked of HubID at most every 10 minutes. */
+function sharedListings(host: SpendHost) {
+  let at = -Infinity, items: ListingView[] = [], inflight: Promise<ListingView[]> | null = null;
+  return async () => {
+    if (Date.now() - at < 10 * 60_000) return items;
+    inflight ??= host
+      .listings(20)
+      .then((ls) => (items = ls.slice(0, 5).map((l) => ({ id: Number(l.id), pavilion: l.pavilion_name || `Pavilion ${l.pavilion_id}`, priceVen: Number(l.price_ven), cityId: l.city_id ?? null }))))
+      .catch(() => items)
+      .finally(() => ((at = Date.now()), (inflight = null)));
+    return inflight;
+  };
 }
 
 /** Reports and leads reach the owner on Telegram when it's linked (zeke-ai-server POST /agents/notify). */
@@ -85,4 +111,4 @@ startApi({
   owners: process.env.OWNER_VERIFY === "hubid" ? hubIdOwners(process.env.HUBID_API_URL!, process.env.HUBID_PUBLIC_KEY!) : devOwners(),
   corsOrigins: (process.env.AGENT_API_ORIGINS ?? "http://localhost:5174").split(",").map((s) => s.trim()),
 });
-console.log(`agent-host: ${source === "hubid" ? "agents from HubID, plus " : ""}${runtimes.size} agents from file, brain ${useZeke ? "Zeke" : "script"}, ledger ${ledger.mode}, islands with 3D: ${[...atlas.worlds.keys()].join(", ")}`);
+console.log(`agent-host: ${source === "hubid" ? `agents from HubID (ledger ${process.env.LEDGER ?? "hubid"}), plus ` : ""}${runtimes.size} agents from file (sandbox), brain ${useZeke ? "Zeke" : "script"}, islands with 3D: ${[...atlas.worlds.keys()].join(", ")}`);

@@ -1,7 +1,7 @@
 import { SignJWT } from "jose";
 import { describe, expect, it } from "vitest";
 import type { HubIdClient } from "@emerald-city/hubid-client";
-import { hubIdRemoteResolver } from "./identity";
+import { DEFAULT_AGENT_SCOPES, hubIdRemoteResolver } from "./identity";
 
 const profiles: Record<number, Record<string, unknown>> = {
   11: { id: 11, name: "Tess Tester" },
@@ -54,5 +54,39 @@ describe("presence service keys (house agents like Zeke)", () => {
     await expect(resolve(`service:zeke:${"x".repeat(32)}`)).rejects.toThrow("bad service key");
     await expect(resolve("service:nobody:whatever")).rejects.toThrow("bad service key");
     await expect(resolve("human:1:Stan")).rejects.toThrow("member path");
+  });
+});
+
+describe("agent scopes come from HubID, not a fixed list", () => {
+  const agentSelf = { id: 31, name: "Nova", profile: { profile_type: "bot", parent_user_id: 11 } };
+  const client = (self: Record<string, unknown>, me?: () => Promise<unknown>) =>
+    ({ withToken: () => ({ getSelf: async () => self, mandalaMe: me ?? (async () => { throw new Error("404"); }) }) }) as unknown as HubIdClient;
+  const tok = async (sub: number) => new SignJWT({}).setProtectedHeader({ alg: "HS256" }).setSubject(String(sub)).setExpirationTime("1h").sign(new TextEncoder().encode("x"));
+
+  it("uses the scopes HubID's /mandala/v1/me grants the agent, keeping only scopes the city knows", async () => {
+    const r = hubIdRemoteResolver({ hubid: client(agentSelf, async () => ({ id: 31, scopes: ["presence:write", "city:move", "ven:send", "session:manage", "owner:claim"] })) });
+    expect(await r(await tok(31))).toMatchObject({ kind: "agent", scopes: ["presence:write", "city:move", "ven:send"] });
+  });
+
+  it("uses scopes on the profile when HubID includes them, and keeps an empty grant empty", async () => {
+    const withScopes = hubIdRemoteResolver({ hubid: client({ ...agentSelf, scopes: ["presence:write"] }) });
+    expect((await withScopes(await tok(31))) as { scopes: string[] }).toMatchObject({ scopes: ["presence:write"] });
+    const suspended = hubIdRemoteResolver({ hubid: client(agentSelf, async () => ({ id: 31, scopes: [] })) });
+    expect(await suspended(await tok(31))).toMatchObject({ scopes: [] });
+  });
+
+  it("falls back to the default scopes only when HubID doesn't say", async () => {
+    const r = hubIdRemoteResolver({ hubid: client(agentSelf) });
+    expect(await r(await tok(31))).toMatchObject({ scopes: DEFAULT_AGENT_SCOPES });
+    const noField = hubIdRemoteResolver({ hubid: client(agentSelf, async () => ({ id: 31 })) });
+    expect(await noField(await tok(31))).toMatchObject({ scopes: DEFAULT_AGENT_SCOPES });
+  });
+
+  it("doesn't ask for scopes for people", async () => {
+    let asked = 0;
+    const r = hubIdRemoteResolver({ hubid: client({ id: 11, name: "Tess" }, async () => (asked++, { scopes: ["ven:send"] })) });
+    const a = await r(await tok(11));
+    expect(a.kind).toBe("human");
+    expect(asked).toBe(0);
   });
 });

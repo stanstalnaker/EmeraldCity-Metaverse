@@ -209,6 +209,12 @@
       #avatar-card.open { display: block; }
       #avatar-card .who { font-size: 15px; display: flex; align-items: center; gap: 6px; }
       #avatar-card .acts { display: flex; gap: 6px; margin-top: 10px; flex-wrap: wrap; }
+      #avatar-card .quote-badge { font: 700 10px Montserrat, sans-serif; padding: 2px 6px; border-radius: 5px; background: rgba(232,190,90,.22); color: #f3d68c; }
+      #avatar-card .quotes:not(:empty) { margin-top: 10px; border-top: 1px solid rgba(255,255,255,.12); padding-top: 8px; display: grid; gap: 8px; }
+      #avatar-card .quote { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+      #avatar-card .quote-what { flex: 1 1 auto; }
+      #avatar-card .quote-note { flex-basis: 100%; }
+      #avatar-card .quote p { margin: 0; }
       #dm { position: fixed; right: var(--gut); bottom: max(76px, calc(env(safe-area-inset-bottom) + 66px)); width: min(340px, calc(100vw - 32px)); max-height: min(60vh, 460px); display: none; flex-direction: column; z-index: 8; padding: 10px; gap: 8px; }
       #dm.open { display: flex; }
       #dm .dm-head { display: flex; align-items: center; gap: 6px; }

@@ -158,7 +158,7 @@ export class Supervisor {
       place: b.place ?? undefined,
       tokensPerDay: clamp(b.tokens_per_day, 1_000, 2_000_000, 50_000),
       venPer1kTokens: this.o.defaults.venPer1kTokens,
-      maxAutoPayVen: clamp(b.max_auto_pay_ven, 0, 1_000, 0),
+      maxAutoPayVen: clamp(b.max_auto_pay_ven, 0, 2_500, 5),
       decideEverySec: this.o.defaults.decideEverySec,
       ...briefUpdate(rec),
     };
@@ -181,7 +181,7 @@ function briefUpdate(rec: CityAgentRecord): BriefUpdate {
     offer: b.offer ?? "",
     seeking: b.seeking ?? "",
     tokensPerDay: clamp(b.tokens_per_day, 1_000, 2_000_000, 50_000),
-    maxAutoPayVen: clamp(b.max_auto_pay_ven, 0, 1_000, 0),
+    maxAutoPayVen: clamp(b.max_auto_pay_ven, 0, 2_500, 5),
   };
 }
 

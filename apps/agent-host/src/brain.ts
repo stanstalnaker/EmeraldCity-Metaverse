@@ -35,9 +35,16 @@ export interface Perception {
   /** Actors in the same room, nearest first (kind kept, so agents tell people from agents). */
   nearby: { hubId: number; name: string; kind: "human" | "agent"; distance: number | null }[];
   /** Chat lines and requests since the last decision. */
-  heard: { from: string; fromHubId: number; text: string; at: string; direct: boolean; fromOwner?: boolean }[];
+  heard: { from: string; fromHubId: number; text: string; at: string; direct: boolean; fromOwner?: boolean; kind?: "human" | "agent" }[];
   trades: Pick<Trade, "id" | "seller" | "buyer" | "item" | "priceVen" | "status" | "turn">[];
-  wallet: { ven: number; mode: "sandbox" | "hubid" };
+  /** Real Ven (hubid) or play money (sandbox). In hubid mode, HubID's allowance and no-ask amount. */
+  wallet: { ven: number; mode: "sandbox" | "hubid"; spentToday?: number; dailyLimit?: number | null; noAskUpTo?: number };
+  /** Up to 5 active property listings it may suggest to its owner (propose_property). */
+  listings?: { id: number; pavilion: string; priceVen: number; cityId: number | null }[];
+  /** Its price quotes to people. */
+  quotes?: { id: string; to: number; toName: string; item: string; priceVen: number; status: "open" | "sold" | "expired" }[];
+  /** What is waiting for its owner to decide. */
+  waiting?: { kind: "payment" | "property"; text: string }[];
   budget: { venLeft: number; paused: boolean };
 }
 
@@ -55,7 +62,11 @@ export type Action =
   /** Keep a fact for later (saved with the agent in HubID; its owner can see and delete it). */
   | { do: "remember"; text: string }
   /** Tell the owner about an opportunity matching their goals, optionally naming who. */
-  | { do: "lead"; text: string; with?: number };
+  | { do: "lead"; text: string; with?: number }
+  /** Quote a price to a person who spoke to it recently (agent-host enforces the selling rules). */
+  | { do: "sell"; to: number; item: string; priceVen: number; note?: string }
+  /** Suggest to the owner that they buy a listing. The owner decides. */
+  | { do: "propose_property"; listingId: number; note: string };
 
 export interface Decision {
   actions: Action[];
@@ -69,7 +80,7 @@ export interface Brain {
   decide(p: Perception): Promise<Decision>;
 }
 
-const ACTIONS = new Set(["go", "travel", "say", "ask", "offer", "counter", "accept", "decline", "wait", "report", "remember", "lead"]);
+const ACTIONS = new Set(["go", "travel", "say", "ask", "offer", "counter", "accept", "decline", "wait", "report", "remember", "lead", "sell", "propose_property"]);
 
 /** Keep only well-formed actions (Zeke's output is untrusted input to the world). */
 export function cleanActions(raw: unknown): Action[] {
@@ -96,6 +107,13 @@ export function cleanActions(raw: unknown): Action[] {
       case "counter": if (str("trade") && typeof x.priceVen === "number") out.push({ do: "counter", trade: str("trade")!, priceVen: x.priceVen }); break;
       case "accept": if (str("trade")) out.push({ do: "accept", trade: str("trade")! }); break;
       case "decline": if (str("trade")) out.push({ do: "decline", trade: str("trade")! }); break;
+      case "sell":
+        if (typeof x.to === "number" && Number.isInteger(x.to) && x.to > 0 && str("item", 200)?.trim() && typeof x.priceVen === "number")
+          out.push({ do: "sell", to: x.to, item: str("item", 200)!.trim(), priceVen: x.priceVen, ...(str("note", 200) ? { note: str("note", 200) } : {}) });
+        break;
+      case "propose_property":
+        if (typeof x.listingId === "number" && Number.isInteger(x.listingId) && x.listingId > 0) out.push({ do: "propose_property", listingId: x.listingId, note: str("note", 500) ?? "" });
+        break;
       case "wait": out.push({ do: "wait", seconds: Math.min(Math.max(Number(x.seconds) || 10, 2), 600) }); break;
     }
   }

@@ -63,3 +63,31 @@ describe("agent trade in Ven", () => {
     expect(validVen(-1)).toBe(false);
   });
 });
+
+describe("payments that wait for the owner", () => {
+  it("holds the trade as awaiting_owner on a pending transfer, then settles or fails when the owner decides", async () => {
+    const keys: (string | undefined)[] = [];
+    const ledger = {
+      mode: "hubid" as const,
+      balance: async () => 100,
+      transfer: async (_f: number, _t: number, _a: number, _m: string, o?: { key?: string }) => (keys.push(o?.key), { pending: { approvalId: "ap1" } }),
+    };
+    const ana = new TradeDesk(1, new SandboxLedger()), ben = new TradeDesk(2, ledger);
+    const t = ben.offer(1, "buy", "Tour", 30);
+    ana.receive(2, "trade.offer", t);
+    ben.receive(1, "trade.accept", ana.respond(t.id, "trade.accept"));
+    const w = await ben.settle(t.id);
+    expect(w).toMatchObject({ status: "awaiting_owner", approvalId: "ap1" });
+    expect(keys).toEqual([`trade:${t.id}`]);
+    expect(await ben.settle(t.id)).toBe(w); // no second payment while it waits
+    expect(keys).toHaveLength(1);
+    expect(ben.open().map((x) => x.id)).toContain(t.id);
+    expect(ben.resolveApproval(t.id, { txId: "tx9" })).toMatchObject({ status: "settled", txId: "tx9" });
+
+    const u = ben.offer(1, "buy", "Map", 40);
+    ana.receive(2, "trade.offer", u);
+    ben.receive(1, "trade.accept", ana.respond(u.id, "trade.accept"));
+    await ben.settle(u.id);
+    expect(ben.resolveApproval(u.id, { failure: "my owner declined the payment" })).toMatchObject({ status: "failed", failure: "my owner declined the payment" });
+  });
+});

@@ -33,6 +33,7 @@ import { crossesPortal, EYE, setupMovement } from "./movement";
 import { setButton, setMember, setupUi, splash } from "./ui";
 import { MemberApi, setupServices } from "./services";
 import { setupDirect, type Direct } from "./direct";
+import { AgentShop } from "./agent-shop";
 import { applyLegacyFixups } from "./legacy-fixups";
 
 const params = new URLSearchParams(location.search);
@@ -604,7 +605,10 @@ async function startPeople(scene: Scene, camera: UniversalCamera, w: WorldManife
   const host = new Vector3(spawn.x + 3, spawn.y, spawn.z + 3);
   const floor = scene.pickWithRay(new Ray(host.add(new Vector3(0, 8, 0)), Vector3.Down(), 40), (m) => m.checkCollisions && m.isEnabled());
   if (floor?.pickedPoint) host.y = floor.pickedPoint.y;
-  direct = setupDirect({ people: () => people, sendVen: (id, name) => services?.sendVenTo(id, name), log });
+  // Buying from agents: quotes come from agent-host (VITE_AGENT_API) with the member's own token.
+  const agentApi = (import.meta.env.VITE_AGENT_API as string | undefined) ?? null;
+  const shop = new AgentShop(agentApi, token, MemberApi.from(import.meta.env.VITE_MEMBER_API as string | undefined, import.meta.env.VITE_GATE_URL as string | undefined));
+  direct = setupDirect({ people: () => people, sendVen: (id, name) => services?.sendVenTo(id, name), log, shop });
   people = new People({
     scene, camera, worldSlug: slug, url, token, hostPosition: host, log,
     onVoiceOff: () => setButton("voice-btn", "Voice", false),
