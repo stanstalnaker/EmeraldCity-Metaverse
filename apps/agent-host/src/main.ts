@@ -62,6 +62,8 @@ if (source === "hubid") {
   const host = new HubIdCityHost(apiUrl, secret);
   const ledgerMode = process.env.LEDGER ?? "hubid";
   if (ledgerMode !== "hubid" && ledgerMode !== "sandbox") throw new Error("LEDGER must be hubid or sandbox");
+  // Real Ven: people buy from agents through the API, so who they are must come from HubID, never a dev token.
+  if (ledgerMode === "hubid" && process.env.OWNER_VERIFY !== "hubid") throw new Error("LEDGER=hubid needs OWNER_VERIFY=hubid (with HUBID_API_URL and HUBID_PUBLIC_KEY)");
   const real = ledgerMode === "hubid" ? { ledger: new HubIdLedger(host), spend: host, listings: sharedListings(host) } : undefined;
   const openingVen = Number(process.env.AGENT_OPENING_VEN ?? 20);
   supervisor = new Supervisor({

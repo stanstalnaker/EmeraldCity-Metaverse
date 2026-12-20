@@ -196,6 +196,39 @@ describe("payments that wait for the owner", () => {
   });
 });
 
+describe("being paid by another agent", () => {
+  const BUYER = 88;
+  const settledBy = (s: ReturnType<typeof setup>, id: string, txId: string, priceVen = 10) =>
+    (s.rt as unknown as { onRequest: (f: unknown, b: unknown) => Promise<{ text: string; declined?: boolean }> }).onRequest(
+      { kind: "agent", hubId: BUYER, displayName: "Orion" },
+      { text: "Paid", intent: "trade.settled", context: { trade: { id, txId, priceVen, status: "settled", item: "Map" } } },
+    );
+  const sold = (s: ReturnType<typeof setup>) => {
+    const t = s.rt.desk.offer(BUYER, "sell", "Map", 10);
+    s.rt.desk.receive(BUYER, "trade.accept", { id: t.id });
+    return t.id;
+  };
+
+  it("counts a payment only after HubID confirms it came from the buyer, for at least our price", async () => {
+    const s = setup();
+    const id = sold(s);
+    expect((await settledBy(s, id, "tx9")).declined).toBe(true); // HubID doesn't know tx9
+    s.spend.receipts.set("tx8", { txn_id: "tx8", from: BUYER, from_name: "Orion", to: AGENT, amount: 4, message: "", created_at: 0 });
+    expect((await settledBy(s, id, "tx8", 4)).declined).toBe(true); // too little, whatever the message claims
+    s.spend.receipts.set("tx7", { txn_id: "tx7", from: 12345, from_name: "Someone", to: AGENT, amount: 10, message: "", created_at: 0 });
+    expect((await settledBy(s, id, "tx7")).declined).toBe(true); // not from the buyer
+    expect(s.rt.desk.trades.get(id)!.status).toBe("accepted");
+
+    s.spend.receipts.set("tx6", { txn_id: "tx6", from: BUYER, from_name: "Orion", to: AGENT, amount: 10, message: "", created_at: 0 });
+    expect((await settledBy(s, id, "tx6", 1)).declined).toBeUndefined();
+    expect(s.rt.desk.trades.get(id)).toMatchObject({ status: "settled", txId: "tx6", priceVen: 10 });
+
+    // the same payment can't settle a second trade
+    const id2 = sold(s);
+    expect((await settledBy(s, id2, "tx6")).declined).toBe(true);
+  });
+});
+
 describe("thinking in real Ven", () => {
   it("charges in batches of at least 0.50 Ven, never more than owed", async () => {
     const s = setup();

@@ -14,7 +14,7 @@ import { CityAgent, findPlace, routeLength, TRADE_INTENTS, TradeDesk, validVen, 
 import type { Actor, AgentReplyBody, AgentRequestBody } from "@emerald-city/core";
 import type { Atlas, WorldInfo } from "./atlas";
 import type { Action, Brain, Perception } from "./brain";
-import { CityHostError, type Approval, type SpendHost } from "./hubid";
+import { CityHostError, type Approval, type Received, type SpendHost } from "./hubid";
 import { HubIdLedger, plainReason, SpendError } from "./ledger";
 
 export interface AgentDef {
@@ -604,10 +604,25 @@ export class AgentRuntime {
             this.log("trade", `${from.displayName} couldn't pay for ${mine.item}: ${mine.failure}`);
             return { text: "Understood." };
           }
-          const was = mine.status;
-          this.desk.record(incoming as Trade);
-          if (was !== "settled" && mine.status === "settled") this.stats.earnedTrades += mine.priceVen;
-          this.log("paid", `${from.displayName} paid ${Number(incoming.priceVen).toFixed(2)} Ven for ${incoming.item}`);
+          if (mine.status === "settled") return { text: "Received, thank you." };
+          const txn = typeof incoming.txId === "string" || typeof incoming.txId === "number" ? String(incoming.txId) : "";
+          // With real Ven, check the payment with HubID before counting it: from the buyer, to us,
+          // at least our price, and not a payment already counted. Our price, not the message's.
+          if (this.deps.spend) {
+            if (!txn || this.usedTxns.has(txn)) return { text: "I can't see that payment.", declined: true };
+            let r: Received;
+            try {
+              r = await this.deps.spend.received(this.def.hubId, txn);
+            } catch {
+              return { text: "I can't see that payment yet.", declined: true };
+            }
+            if (Number(r.from) !== from.hubId || Number(r.to) !== this.def.hubId || Math.round(Number(r.amount) * 100) < Math.round(mine.priceVen * 100))
+              return { text: "That payment doesn't match our trade.", declined: true };
+            this.usedTxns.add(txn);
+          }
+          this.desk.record({ ...mine, status: "settled", txId: txn || mine.txId });
+          this.stats.earnedTrades += mine.priceVen;
+          this.log("paid", `${from.displayName} paid ${mine.priceVen.toFixed(2)} Ven for ${mine.item}`);
           return { text: "Received, thank you." };
         }
         let t = this.desk.receive(from.hubId, intent as TradeIntent, incoming);
