@@ -229,16 +229,50 @@ async function main() {
     }
   }, 500);
 
+  // Whose avatar a pointer is on or beside, if anyone's.
+  const avatarAt = (meta: { avatarOf?: number; zekeHost?: boolean } | undefined, e: { clientX: number; clientY: number; pointerType?: string }): number | "zeke" | null => {
+    if (meta?.zekeHost || meta?.avatarOf === -1) return "zeke";
+    if (meta?.avatarOf && meta.avatarOf > 0) return meta.avatarOf;
+    const rect = canvas.getBoundingClientRect();
+    const touch = e.pointerType === "touch";
+    return people?.avatarNear(e.clientX - rect.left, e.clientY - rect.top, touch ? 34 : 20) ?? null;
+  };
+  // Pointing at someone shows who they are and that a click reaches them.
+  const hint = document.createElement("div");
+  hint.id = "avatar-hint";
+  hint.className = "glass hair";
+  document.body.append(hint);
+  let hintAt = 0;
+  scene.onPointerMove = (e, pick) => {
+    if (e.pointerType === "touch" || e.buttons) return hint.classList.remove("open");
+    const now = performance.now();
+    if (now - hintAt < 90) return;
+    hintAt = now;
+    const who = avatarAt(pick?.pickedMesh?.metadata, e);
+    const a = typeof who === "number" ? people?.actor(who) : null;
+    if (who === null || (who !== "zeke" && !a)) {
+      canvas.style.cursor = "";
+      return hint.classList.remove("open");
+    }
+    canvas.style.cursor = "pointer";
+    hint.innerHTML = who === "zeke"
+      ? `<b>Zeke</b> <i class="ai">AI</i> <small class="muted">click to ask</small>`
+      : `<b>${esc(a!.displayName)}</b> ${a!.kind === "agent" ? `<i class="ai">AI</i>` : ""} <small class="muted">click to message</small>`;
+    hint.style.left = `${e.clientX + 14}px`;
+    hint.style.top = `${e.clientY + 16}px`;
+    hint.classList.add("open");
+  };
+  canvas.addEventListener("pointerleave", () => hint.classList.remove("open"));
+
   // Click a screen to see what it shows.
   scene.onPointerDown = (_evt, pick) => {
+    // Someone you can see: a click on them, or just beside them (avatars are slim), opens their card.
+    // Zeke, wherever he stands, opens a conversation with him.
+    const who = avatarAt(pick?.pickedMesh?.metadata, _evt);
+    if (who === "zeke") return openChat("zeke");
+    if (who !== null && direct) return direct.card(who, _evt.clientX, _evt.clientY);
     if (!pick?.hit || !pick.pickedMesh) return;
-    if (pick.pickedMesh.metadata?.zekeHost) {
-      openChat("zeke");
-      return;
-    }
     if (pick.pickedMesh.metadata?.iconGallery) return showIconGallery();
-    const avatarOf = pick.pickedMesh.metadata?.avatarOf as number | undefined;
-    if (avatarOf && avatarOf > 0 && direct) return direct.card(avatarOf, _evt.clientX, _evt.clientY);
     const portalTo = pick.pickedMesh.metadata?.portal as string | undefined;
     const portal = landscape?.portals.find((p) => p.to === portalTo);
     if (portal) return travel(portal);
@@ -356,7 +390,7 @@ async function main() {
     });
   } else document.getElementById("mood-seg")?.closest(".row")?.remove();
   // Local development: a handle for scripted checks (screenshots from set viewpoints).
-  if (import.meta.env.DEV) Object.assign(window, { __city: { scene, camera, goTo } });
+  if (import.meta.env.DEV) Object.assign(window, { __city: { scene, camera, goTo, people: () => people } });
   // Services: People, Wallet (Ven), Profile, through the beta gate's member API.
   // On the live site (vr.hubculture.city) they come from hubculture.city/city/api instead (VITE_MEMBER_API).
   const gateUrl = (import.meta.env.VITE_GATE_URL as string | undefined) ?? null;

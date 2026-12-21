@@ -1,6 +1,7 @@
 import {
   Color3,
   DynamicTexture,
+  Matrix,
   Mesh,
   MeshBuilder,
   Ray,
@@ -92,6 +93,47 @@ export class People {
   /** Who someone in this world is (for the card when you click their avatar). */
   actor(hubId: number): Actor | null {
     return this.avatars.get(hubId)?.actor ?? null;
+  }
+
+  /**
+   * Whose avatar a click or tap at (x, y), in canvas pixels, means: the one whose figure (feet to
+   * head) passes closest to the point, within `slop` pixels and in plain sight. Avatars are slim, so
+   * a click just beside one still counts. "zeke" for Zeke (the host, or Zeke walking about).
+   */
+  avatarNear(x: number, y: number, slop: number): number | "zeke" | null {
+    const { scene, camera } = this.o;
+    const canvas = scene.getEngine().getRenderingCanvas();
+    if (!canvas) return null;
+    const view = camera.viewport.toGlobal(canvas.clientWidth, canvas.clientHeight);
+    // The eye's own view-projection (the scene's current one can belong to a mirror or shadow pass).
+    const vp = camera.getViewMatrix().multiply(camera.getProjectionMatrix());
+    const screen = (p: Vector3) => Vector3.Project(p, Matrix.IdentityReadOnly, vp, view);
+    const figures: { id: number | "zeke"; root: TransformNode }[] = [...this.avatars.values()]
+      .filter((a) => a.actor.hubId > 0 || isZeke(a.actor))
+      .map((a) => ({ id: isZeke(a.actor) ? "zeke" : a.actor.hubId, root: a.root }));
+    if (this.host && !this.host.live) figures.push({ id: "zeke", root: this.host.root });
+    let best: { id: number | "zeke"; d: number } | null = null;
+    for (const f of figures) {
+      if (!f.root.isEnabled()) continue;
+      const feet = f.root.getAbsolutePosition();
+      const range = Vector3.Distance(feet, camera.globalPosition);
+      if (range > 80) continue;
+      const a = screen(feet.add(new Vector3(0, 0.1, 0)));
+      const b = screen(feet.add(new Vector3(0, 1.85, 0)));
+      if (a.z < 0 || a.z > 1 || b.z < 0 || b.z > 1) continue; // behind the camera
+      // Distance from the figure's edge: its centre line, less half its width (about 0.32 m) on screen.
+      const halfWidth = (Math.hypot(b.x - a.x, b.y - a.y) / 1.75) * 0.32;
+      const d = Math.max(0, distanceToSegment(x, y, a.x, a.y, b.x, b.y) - halfWidth);
+      if (d > slop || (best && d >= best.d)) continue;
+      // In plain sight: nothing solid between the eye and their chest.
+      const chest = feet.add(new Vector3(0, 1.2, 0));
+      const dir = chest.subtract(camera.globalPosition);
+      const len = dir.length();
+      const wall = scene.pickWithRay(new Ray(camera.globalPosition, dir.normalize(), len - 0.4), (m) => m.isPickable && m.isEnabled() && m.isVisible && !m.metadata?.avatarOf && !m.metadata?.zekeHost && !m.isDescendantOf(f.root));
+      if (wall?.hit) continue;
+      best = { id: f.id, d };
+    }
+    return best?.id ?? null;
   }
 
   /** Where everyone else in this world is now (for the map). */
@@ -649,4 +691,12 @@ function textPlane(scene: Scene, text: string, bg: string, fg: string, width: nu
 /** Zeke's own presence identity (zeke-host signs in with Zeke's HubID, 39 on live). */
 const ZEKE_HUBID = Number((import.meta.env.VITE_ZEKE_HUBID as string | undefined) ?? 39);
 // By HubID only: a member's agent that happens to be called "Zeke" must not take his figure.
+/** Pixels from (px, py) to the segment a-b. */
+export function distanceToSegment(px: number, py: number, ax: number, ay: number, bx: number, by: number): number {
+  const dx = bx - ax, dy = by - ay;
+  const len2 = dx * dx + dy * dy;
+  const t = len2 === 0 ? 0 : Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / len2));
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
 const isZeke = (a: Actor) => a.kind === "agent" && a.hubId === ZEKE_HUBID;
