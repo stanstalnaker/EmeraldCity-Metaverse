@@ -37,8 +37,25 @@ export interface RoundsAgent {
   membersOf(room: string): Actor[];
 }
 
+/** What Zeke's brain is told about his body in one world. */
+export interface ZekeBody {
+  world: string;
+  world_name: string;
+  /** "at Arrival", "on my way to City Hall", "with someone just now". */
+  where: string;
+  walking: boolean;
+  walking_to?: string;
+  /** The person he is standing with. */
+  with?: string;
+  people_here: string[];
+  /** Places he can walk to here. */
+  places: string[];
+}
+
 export interface RoundsOptions {
   agent: RoundsAgent;
+  /** Zeke's own HubID, so he doesn't list himself among the people here. */
+  selfHubId?: () => number | undefined;
   worlds: WorldInfo[];
   /** Walking pace in m/s. */
   speed?: number;
@@ -87,8 +104,69 @@ export class ZekeRounds {
     if (!s) return null;
     if (s.walker && s.goal?.stop) return `on my way to ${s.goal.stop.label}`;
     if (s.goal?.person !== undefined) return "with someone just now";
-    const stop = s.stops[(s.next + s.stops.length - 1) % s.stops.length];
+    const stop = s.goal?.stop ?? s.stops[(s.next + s.stops.length - 1) % s.stops.length];
     return stop ? `at ${stop.label}` : null;
+  }
+
+  /** Zeke's body in one world, for his brain (the "zeke_body" context and the body API). */
+  body(room: string): ZekeBody | null {
+    const s = this.states.get(room);
+    if (!s) return null;
+    const people = this.o.agent.membersOf(room).filter((a) => a.kind === "human" || a.kind === "agent");
+    return {
+      world: s.w.slug,
+      world_name: s.w.name,
+      where: this.whereIs(room) ?? "here",
+      walking: !!s.walker,
+      ...(s.goal?.stop && s.walker ? { walking_to: s.goal.stop.label } : {}),
+      ...(s.goal?.person !== undefined ? { with: this.o.agent.membersOf(room).find((a) => a.hubId === s.goal!.person)?.displayName ?? "someone" } : {}),
+      people_here: people.filter((a) => a.hubId !== this.self()).map((a) => (a.kind === "agent" ? `${a.displayName} (AI agent)` : a.displayName)).slice(0, 20),
+      places: this.placesIn(s).map((p) => p.label),
+    };
+  }
+
+  /** The world a person is in now (by their last known position), or null. */
+  worldOf(hubId: number): string | null {
+    for (const [room, seen] of this.where) if (seen.has(hubId) && this.states.has(room)) return room;
+    return null;
+  }
+
+  /**
+   * Walk to a named place in a world ("Arrival", "the Welcome Center", "Nightclub") and stay a
+   * while. Returns the place's label, or null if there's no such place.
+   */
+  goToPlace(room: string, query: string, stayS = 300): string | null {
+    const s = this.states.get(room);
+    if (!s) return null;
+    const place = matchPlace(this.placesIn(s), query);
+    if (!place) return null;
+    const stop: Stop = { label: place.label, x: place.x, z: place.z, stay: stayS };
+    s.goal = { stop };
+    s.walker = new Walker(this.route(s, [stop.x, stop.z]), this.o.speed ?? 1.6);
+    return stop.label;
+  }
+
+  /** Walk over to a person (in whichever world they're in). Returns the room, or null if they aren't seen anywhere. */
+  goToPerson(hubId: number, room?: string): string | null {
+    const r = room && this.where.get(room)?.has(hubId) ? room : this.worldOf(hubId);
+    if (!r) return null;
+    this.attend(r, hubId, Infinity);
+    return r;
+  }
+
+  /** Places Zeke knows in a world: its round stops, the arrival point (also "Welcome Center") and its mapped places. */
+  private placesIn(s: WorldState): { label: string; x: number; z: number }[] {
+    const out = [{ label: "Arrival", x: s.w.arrival.x, z: s.w.arrival.z }];
+    for (const p of s.stops) if (!out.some((o) => o.label === p.label)) out.push({ label: p.label, x: p.x, z: p.z });
+    for (const p of s.w.places) {
+      const label = p.label.split(" · ")[0]!;
+      if (!out.some((o) => o.label === label)) out.push({ label, x: p.x, z: p.z });
+    }
+    return out;
+  }
+
+  private self(): number | undefined {
+    return this.o.selfHubId?.();
   }
 
   /** Someone moved: remember where, so Zeke can walk over when they speak to him. */
@@ -102,12 +180,12 @@ export class ZekeRounds {
   }
 
   /** Someone spoke to Zeke: go and stand with them (if they're in this world and not far). */
-  attend(room: string, hubId: number) {
+  attend(room: string, hubId: number, maxDistance = 400) {
     const s = this.states.get(room);
     const p = this.where.get(room)?.get(hubId);
     if (!s || !p) return;
     const d = Math.hypot(p[0] - s.at[0], p[1] - s.at[1]);
-    if (d > 400) return;
+    if (d > maxDistance) return;
     // Stop 4 m short, facing them: close enough to talk, not in their face.
     const k = d > 4 ? (d - 4) / d : 0;
     const to: XZ = [s.at[0] + (p[0] - s.at[0]) * k, s.at[1] + (p[1] - s.at[1]) * k];
@@ -178,4 +256,13 @@ export function defaultStops(w: WorldInfo): Stop[] {
   const arrival: Stop = { label: "Arrival", x: w.arrival.x, z: w.arrival.z, stay: 150, say: `Welcome to ${w.name}. I'm Zeke. Say my name in chat to ask me anything.` };
   const pav = w.places.filter((p) => p.kind === "pavilion").map((p): Stop => ({ label: p.label.split(" · ")[0]!, x: p.x, z: p.z, stay: 120 }));
   return [arrival, ...pav];
+}
+
+/** The place a free-text query means: "arrival" / "welcome center" / "spawn" mean Arrival; else a label match. */
+export function matchPlace<T extends { label: string }>(places: T[], query: string): T | null {
+  const q = query.toLowerCase().replace(/^the\s+/, "").trim();
+  if (!q) return null;
+  if (/\b(arrival|welcome|spawn|entrance|start)\b/.test(q)) return places.find((p) => p.label === "Arrival") ?? null;
+  const norm = (t: string) => t.toLowerCase().replace(/^the\s+/, "");
+  return places.find((p) => norm(p.label) === q) ?? places.find((p) => norm(p.label).includes(q) || q.includes(norm(p.label))) ?? null;
 }

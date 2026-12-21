@@ -22,6 +22,8 @@ import { SandboxLedger, type Ledger } from "@emerald-city/agents";
 import { loadAtlas } from "./atlas";
 import { ScriptBrain, ZekeBrain, type Action, type Brain } from "./brain";
 import { AgentRuntime, type AgentDef, type ListingView } from "./runtime";
+import { hubIdFromEnv } from "@emerald-city/hubid-client";
+import { devResolver, hubIdRemoteResolver } from "@emerald-city/hubid-client/identity";
 import { devOwners, hubIdOwners, startApi } from "./api";
 import { HubIdCityHost, type SpendHost } from "./hubid";
 import { HubIdLedger } from "./ledger";
@@ -112,5 +114,7 @@ startApi({
   ledger,
   owners: process.env.OWNER_VERIFY === "hubid" ? hubIdOwners(process.env.HUBID_API_URL!, process.env.HUBID_PUBLIC_KEY!) : devOwners(),
   corsOrigins: (process.env.AGENT_API_ORIGINS ?? "http://localhost:5174").split(",").map((s) => s.trim()),
+  // Agents' bodies: each agent's own HubID token, checked with HubID, scopes from Mandala.
+  bodies: process.env.OWNER_VERIFY === "hubid" ? hubIdRemoteResolver({ hubid: hubIdFromEnv() }) : devResolver(),
 });
 console.log(`agent-host: ${source === "hubid" ? `agents from HubID (ledger ${process.env.LEDGER ?? "hubid"}), plus ` : ""}${runtimes.size} agents from file (sandbox), brain ${useZeke ? "Zeke" : "script"}, islands with 3D: ${[...atlas.worlds.keys()].join(", ")}`);

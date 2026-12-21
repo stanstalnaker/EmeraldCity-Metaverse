@@ -35,6 +35,8 @@ export function startZekeHost(o: ZekeHostOptions): { stop: () => void } {
   const greetEvery = o.greetEveryMs ?? 60 * 60_000;
   const threads = new Map<string, { id: string; at: number }>();
   const greeted = new Map<string, number>();
+  /** People who just arrived in a world: Zeke walks over to meet them once he sees where they are. */
+  const arriving = new Map<string, number>();
   const propertyCache = new Map<number, { p: Property | null; at: number }>();
 
   const propertyFor = async (room?: string): Promise<Property | null> => {
@@ -63,10 +65,17 @@ export function startZekeHost(o: ZekeHostOptions): { stop: () => void } {
         property: property ? { id: property.id, name: property.name, message: property.message } : null,
         present: room ? agent.membersOf(room).map((m) => m.displayName) : undefined,
         intent,
+        body: o.rounds && room?.startsWith("world:") ? o.rounds.body(room) ?? undefined : undefined,
       }),
     });
     if (answer.threadId) threads.set(key, { id: answer.threadId, at: now() });
-    return answer.text;
+    // His brain moves his body with a walk tag (zeke-ai-server prompts/system.py CITY_BODY_GUIDE).
+    const { text: said, walk } = takeWalk(answer.text);
+    if (walk && room && o.rounds) {
+      if (walk === "you") o.rounds.attend(room, asker.hubId, Infinity);
+      else o.rounds.goToPlace(room, walk);
+    }
+    return said;
   };
 
   agent.onRequest(async (from: Actor, body: AgentRequestBody): Promise<AgentReplyBody> => {
@@ -85,6 +94,7 @@ export function startZekeHost(o: ZekeHostOptions): { stop: () => void } {
     if (now() - (greeted.get(key) ?? -Infinity) < greetEvery) return;
     greeted.set(key, now());
     if (world) {
+      arriving.set(key, now());
       const where = o.rounds?.whereIs(room);
       const name = o.worldNames?.[room] ?? "the city";
       agent.say(room, `Welcome to ${name}, ${who.displayName}. I'm Zeke${where ? `, ${where}` : ""}. Say "Zeke" with your question, or click me.`);
@@ -105,8 +115,19 @@ export function startZekeHost(o: ZekeHostOptions): { stop: () => void } {
     }
   };
 
-  const onMoved = (room: string, hubId: number, pos: Parameters<ZekeRounds["saw"]>[2]) => o.rounds?.saw(room, hubId, pos);
-  const onLeft = (room: string, hubId: number) => o.rounds?.left(room, hubId);
+  const onMoved = (room: string, hubId: number, pos: Parameters<ZekeRounds["saw"]>[2]) => {
+    o.rounds?.saw(room, hubId, pos);
+    const key = `${room}|${hubId}`;
+    const at = arriving.get(key);
+    if (at === undefined) return;
+    arriving.delete(key);
+    // Come and meet them (if they're within walking distance and it was a fresh arrival).
+    if (now() - at < 60_000) o.rounds?.attend(room, hubId);
+  };
+  const onLeft = (room: string, hubId: number) => {
+    arriving.delete(`${room}|${hubId}`);
+    o.rounds?.left(room, hubId);
+  };
 
   agent.on("ready", onReady);
   agent.on("joined", onJoined);
@@ -124,4 +145,17 @@ export function startZekeHost(o: ZekeHostOptions): { stop: () => void } {
       agent.off("left", onLeft);
     },
   };
+}
+
+/** Splits Zeke's walk tag ("[[walk: Arrival]]", "[[walk: you]]") off his answer. Only the last tag counts. */
+export function takeWalk(answer: string): { text: string; walk: string | null } {
+  let walk: string | null = null;
+  const text = answer
+    .replace(/\[\[\s*walk\s*:\s*([^\]\n]{1,80}?)\s*\]\]/gi, (_m, to: string) => {
+      walk = /^(you|me|them|the person)$/i.test(to.trim()) ? "you" : to.trim();
+      return "";
+    })
+    .replace(/[ \t]+\n/g, "\n")
+    .trim();
+  return { text, walk };
 }

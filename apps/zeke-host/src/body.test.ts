@@ -1,0 +1,161 @@
+import { createServer, type Server } from "node:http";
+import { afterEach, describe, expect, it } from "vitest";
+import { handleBodyRequest } from "@emerald-city/agents";
+import { loadWorld } from "@emerald-city/agents/atlas";
+import type { Actor, Position } from "@emerald-city/core";
+import { matchPlace, ZekeRounds } from "./rounds";
+import { zekeBody } from "./body";
+
+const human: Actor = { kind: "human", hubId: 7, displayName: "Stan", avatarUrl: null, sigil: { type: "user", value: "7" } };
+const zekeActor = (scopes: string[]): Actor =>
+  ({ kind: "agent", hubId: 39, ownerHubId: 1, displayName: "Zeke", avatarUrl: null, sigil: { type: "user", value: "39" }, variant: "ai__ai", scopes }) as Actor;
+
+function setup() {
+  const ec = loadWorld("emerald-city")!;
+  const said: string[] = [];
+  const moves: Position[] = [];
+  const agent = { move: (_r: string, p: Position) => moves.push(p), say: (_r: string, t: string) => said.push(t), membersOf: () => [human] };
+  let t = 0;
+  const rounds = new ZekeRounds({ agent, worlds: [ec], now: () => t, speed: 100, selfHubId: () => 39 });
+  const run = (n: number) => { for (let i = 0; i < n; i++) { t += 1000; rounds.tick(1); } };
+  const body = zekeBody({ rounds, say: (_r, text) => said.push(text), online: () => true });
+  return { rounds, body, said, moves, run };
+}
+
+describe("matchPlace", () => {
+  const places = [{ label: "Arrival" }, { label: "Emerald Plaza" }, { label: "the Nightclub" }];
+  it("reads welcome / arrival words as Arrival and matches labels loosely", () => {
+    expect(matchPlace(places, "the Welcome Center")?.label).toBe("Arrival");
+    expect(matchPlace(places, "nightclub")?.label).toBe("the Nightclub");
+    expect(matchPlace(places, "Plaza")?.label).toBe("Emerald Plaza");
+    expect(matchPlace(places, "Mars")).toBeNull();
+  });
+});
+
+describe("Zeke's body", () => {
+  it("reports where he is, who is here and where he can go", () => {
+    const { body, run } = setup();
+    run(30);
+    const s = body.state();
+    expect(s).toMatchObject({ online: true, world: "emerald-city", where: "at Arrival", walking: false, people_here: ["Stan"] });
+    expect(s.places).toContain("City Hall");
+  });
+
+  it("walks to the Welcome Center when his brain asks, and stays", () => {
+    const { body, run, rounds } = setup();
+    run(30);
+    expect(body.goToPlace("City Hall").ok).toBe(true);
+    run(40);
+    expect(rounds.whereIs("world:emerald-city")).toBe("at City Hall");
+    const r = body.goToPlace("the welcome center");
+    expect(r).toMatchObject({ ok: true, message: "Walking to Arrival." });
+    run(40);
+    expect(body.state().where).toBe("at Arrival");
+    expect(body.goToPlace("Mars")).toMatchObject({ ok: false, code: "no_such_place" });
+  });
+
+  it("walks over to a person anywhere in the world, and says when they aren't in it", () => {
+    const { body, run, rounds } = setup();
+    rounds.saw("world:emerald-city", 7, { local: { x: -600, y: 0, z: 200 } });
+    expect(body.goToPerson(7)).toMatchObject({ ok: true });
+    run(60);
+    expect(body.state().with).toBe("Stan");
+    expect(body.goToPerson(999)).toMatchObject({ ok: false, code: "not_here" });
+  });
+});
+
+describe("the body API", () => {
+  let server: Server | undefined;
+  afterEach(() => server?.close());
+
+  async function start(actor: Actor | null) {
+    const { body } = setup();
+    server = createServer((req, res) => {
+      void handleBodyRequest(req, res, {
+        identify: async (tok) => { if (tok !== "good" || !actor) throw new Error("bad"); return actor; },
+        body: (id) => (id === 39 ? body : undefined),
+      }).then((h) => { if (!h) res.writeHead(404).end(); });
+    });
+    await new Promise<void>((r) => server!.listen(0, "127.0.0.1", () => r()));
+    const port = (server.address() as { port: number }).port;
+    return (path: string, init: RequestInit = {}, tok = "good") =>
+      fetch(`http://127.0.0.1:${port}${path}`, { ...init, headers: { Authorization: `Bearer ${tok}`, "Content-Type": "application/json" } });
+  }
+
+  it("needs the agent's own token, and city:move to move or speak", async () => {
+    const call = await start(zekeActor(["presence:write"]));
+    expect((await call("/body", {}, "nope")).status).toBe(401);
+    const g = await call("/body");
+    expect(g.status).toBe(200);
+    expect(((await g.json()) as { state: { world: string } }).state.world).toBe("emerald-city");
+    expect((await call("/body/go", { method: "POST", body: JSON.stringify({ place: "Arrival" }) })).status).toBe(403);
+  });
+
+  it("walks and speaks with city:move", async () => {
+    const call = await start(zekeActor(["presence:write", "city:move"]));
+    const r = await call("/body/go", { method: "POST", body: JSON.stringify({ place: "Nightclub" }) });
+    expect(await r.json()).toMatchObject({ ok: true, message: "Walking to the Nightclub." });
+    expect((await call("/body/say", { method: "POST", body: JSON.stringify({ text: "On my way." }) })).status).toBe(200);
+    expect((await call("/body/go", { method: "POST", body: "{}" })).status).toBe(422);
+  });
+
+  it("refuses people and other agents' tokens", async () => {
+    expect((await (await start(human))("/body")).status).toBe(403);
+    (server as Server | undefined)?.close();
+    const other = { ...zekeActor(["city:move"]), hubId: 77 } as Actor;
+    expect((await (await start(other))("/body")).status).toBe(404);
+  });
+});
+
+describe("meeting arrivals", () => {
+  it("walks over to someone who just arrived in a world, once he sees where they are", async () => {
+    const { EventEmitter } = await import("node:events");
+    const { startZekeHost } = await import("./host");
+    const { rounds, run } = setup();
+    const said: string[] = [];
+    const agent = Object.assign(new EventEmitter(), {
+      identity: { hubId: 39 },
+      onRequest: () => {},
+      join: () => {},
+      membersOf: () => [human],
+      say: (_r: string, t: string) => said.push(t),
+    });
+    startZekeHost({ agent: agent as never, zeke: { ask: async () => ({ text: "" }) } as never, rooms: ["world:emerald-city"], rounds });
+    run(30);
+    agent.emit("joined", "world:emerald-city", human);
+    expect(said[0]).toMatch(/Welcome to the city, Stan/);
+    agent.emit("moved", "world:emerald-city", 7, { local: { x: 120, y: 0, z: 391 } });
+    run(5);
+    expect(rounds.whereIs("world:emerald-city")).toBe("with someone just now");
+  });
+});
+
+describe("his brain moving his body", () => {
+  it("takes the walk tag off the answer", async () => {
+    const { takeWalk } = await import("./host");
+    expect(takeWalk("I'm on my way to Arrival.\n[[walk: Arrival]]")).toEqual({ text: "I'm on my way to Arrival.", walk: "Arrival" });
+    expect(takeWalk("Coming over. [[ walk : you ]]")).toEqual({ text: "Coming over.", walk: "you" });
+    expect(takeWalk("Just talk.")).toEqual({ text: "Just talk.", walk: null });
+  });
+
+  it("walks where his answer says, when asked in the world", async () => {
+    const { EventEmitter } = await import("node:events");
+    const { startZekeHost } = await import("./host");
+    const { rounds, run } = setup();
+    let handler: ((from: Actor, body: { text: string; room?: string }) => Promise<{ text: string }>) | undefined;
+    const agent = Object.assign(new EventEmitter(), {
+      identity: { hubId: 39 },
+      onRequest: (h: typeof handler) => (handler = h),
+      join: () => {},
+      membersOf: () => [human],
+      say: () => {},
+    });
+    const ask = async () => ({ text: "Sure, I'll meet you at City Hall.\n[[walk: City Hall]]", threadId: "t" });
+    startZekeHost({ agent: agent as never, zeke: { ask } as never, rooms: ["world:emerald-city"], rounds });
+    run(30);
+    const reply = await handler!(human, { text: "meet me at city hall", room: "world:emerald-city" });
+    expect(reply.text).toBe("Sure, I'll meet you at City Hall.");
+    run(60);
+    expect(rounds.whereIs("world:emerald-city")).toBe("at City Hall");
+  });
+});

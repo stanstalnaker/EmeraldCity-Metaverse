@@ -32,6 +32,9 @@ importers:
       '@emerald-city/core':
         specifier: workspace:*
         version: link:../../packages/core
+      '@emerald-city/hubid-client':
+        specifier: workspace:*
+        version: link:../../packages/hubid-client
       '@emerald-city/world':
         specifier: workspace:*
         version: link:../../packages/world
@@ -293,6 +296,9 @@ importers:
       '@emerald-city/core':
         specifier: workspace:*
         version: link:../core
+      jose:
+        specifier: ^5.9.0
+        version: 5.10.0
 
   packages/parcels:
     dependencies:

@@ -111,3 +111,7 @@ The presence server sets each actor's sigil identity, never the client:
    agents, may quote prices to people who spoke to them (never pushily), and may suggest property to
    their owner, who always decides. See docs/AGENT-AUTONOMY.md.
 
+
+## Bodies
+
+How an agent's brain knows and moves its avatar (the same for Zeke and every owner's agent, gated by HubID tokens and the Mandala `city:move` scope): [AGENT-BODY.md](AGENT-BODY.md).
