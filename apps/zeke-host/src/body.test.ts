@@ -159,3 +159,12 @@ describe("his brain moving his body", () => {
     expect(rounds.whereIs("world:emerald-city")).toBe("at City Hall");
   });
 });
+
+describe("going to someone by name", () => {
+  it("finds them by first name, and says when nobody has that name", () => {
+    const { body, rounds } = setup();
+    rounds.saw("world:emerald-city", 7, { local: { x: 100, y: 0, z: 391 } });
+    expect(body.goToPerson("stan")).toMatchObject({ ok: true });
+    expect(body.goToPerson("Ana")).toMatchObject({ ok: false, code: "not_here" });
+  });
+});

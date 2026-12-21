@@ -31,8 +31,10 @@ export function zekeBody(o: { rounds: ZekeRounds; say: (room: string, text: stri
       if (!label) return { ok: false, code: "no_such_place", message: `There's no place called "${place}" here. Places: ${state(world).places.join(", ")}.` };
       return { ok: true, message: `Walking to ${label}.`, state: state(world) };
     },
-    goToPerson(hubId, world) {
+    goToPerson(who, world) {
       if (!o.online()) return offline();
+      const hubId = typeof who === "number" ? who : o.rounds.findPerson(who);
+      if (hubId === null) return { ok: false, code: "not_here", message: `I can't see anyone called ${who} in the worlds right now.` };
       const room = o.rounds.goToPerson(hubId, world ? roomFor(world) : undefined);
       if (!room) return { ok: false, code: "not_here", message: "They aren't in any of the worlds right now." };
       return { ok: true, message: "Walking over to them.", state: state(room) };

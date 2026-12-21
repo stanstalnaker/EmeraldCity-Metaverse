@@ -6,7 +6,7 @@
  *
  * One presence connection, many rooms: Zeke is in each world at once, as befits an AI.
  */
-import { Walker, type XZ } from "@emerald-city/agents";
+import { findByName, Walker, type XZ } from "@emerald-city/agents";
 import type { WorldInfo } from "@emerald-city/agents/atlas";
 import type { Actor, Position } from "@emerald-city/core";
 
@@ -144,6 +144,15 @@ export class ZekeRounds {
     s.goal = { stop };
     s.walker = new Walker(this.route(s, [stop.x, stop.z]), this.o.speed ?? 1.6);
     return stop.label;
+  }
+
+  /** Someone by name in the worlds Zeke hosts (people first), or null. */
+  findPerson(name: string): number | null {
+    for (const room of this.states.keys()) {
+      const m = findByName(this.o.agent.membersOf(room).filter((a) => a.hubId !== this.self()), name);
+      if (m) return m.hubId;
+    }
+    return null;
   }
 
   /** Walk over to a person (in whichever world they're in). Returns the room, or null if they aren't seen anywhere. */

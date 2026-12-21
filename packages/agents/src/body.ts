@@ -12,7 +12,7 @@
  * already requires for an agent to move at all. Nobody steers another agent's body.
  *
  *   GET  /body                                  where I am, who is here, where I can go
- *   POST /body/go     { place } | { hub_id }    walk to a place in my world, or to a person
+ *   POST /body/go     { place } | { hub_id } | { name }   walk to a place in my world, or to a person
  *   POST /body/say    { text }                  say something where I stand
  *
  * Authorization: Bearer <the agent's HubID token>. Contract: docs/AGENT-BODY.md.
@@ -44,7 +44,8 @@ export type BodyResult = { ok: true; message: string; state?: BodyState } | { ok
 export interface AvatarBody {
   state(world?: string): BodyState;
   goToPlace(place: string, world?: string): BodyResult;
-  goToPerson(hubId: number, world?: string): BodyResult;
+  /** A person by HubID, or by the name they show in the world ("Ana", "Stan Stalnaker"). */
+  goToPerson(who: number | string, world?: string): BodyResult;
   say(text: string, world?: string): BodyResult;
 }
 
@@ -95,8 +96,9 @@ export async function handleBodyRequest(
   if (url.pathname === "/body/go") {
     const hubId = Number(input.hub_id);
     if (Number.isInteger(hubId) && hubId > 0) r = body.goToPerson(hubId, w);
+    else if (typeof input.name === "string" && input.name.trim()) r = body.goToPerson(input.name.trim().slice(0, 80), w);
     else if (typeof input.place === "string" && input.place.trim()) r = body.goToPlace(input.place.trim().slice(0, 80), w);
-    else return fail(422, "invalid_request", "Give a place (\"Arrival\", \"the Nightclub\") or a hub_id to walk to."), true;
+    else return fail(422, "invalid_request", "Give a place (\"Arrival\", \"the Nightclub\"), a hub_id or a name to walk to."), true;
   } else if (url.pathname === "/body/say") {
     const text = typeof input.text === "string" ? input.text.trim().slice(0, SAY_MAX) : "";
     if (!text) return fail(422, "invalid_request", "Give the text to say."), true;
@@ -120,4 +122,11 @@ function readJson(req: IncomingMessage): Promise<Record<string, unknown>> {
     });
     req.on("error", () => resolve({}));
   });
+}
+
+/** The member a name means: exact display name first, then a first-name or prefix match (case ignored). */
+export function findByName<T extends { displayName: string }>(members: T[], name: string): T | undefined {
+  const q = name.toLowerCase().trim();
+  if (!q) return undefined;
+  return members.find((m) => m.displayName.toLowerCase() === q) ?? members.find((m) => m.displayName.toLowerCase().startsWith(q) || m.displayName.toLowerCase().split(/\s+/)[0] === q);
 }

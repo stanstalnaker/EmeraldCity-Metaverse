@@ -42,7 +42,16 @@ HubID decides, through Mandala. The body API never trusts a name or id sent by t
 - He also walks over to anyone who speaks to him there, and to anyone his brain decides to go to with `[[walk: you]]`.
 - Between visitors he makes his rounds (`apps/zeke-host/src/rounds.ts`).
 
+## From any chat: Zeke's `zeke_avatar` tool
+
+zeke-ai-server's general agent has a `zeke_avatar` tool (`src/services/agent_tools/builders/zeke_avatar_builder.py`). On Telegram, the hubculture.com chat or anywhere else, "where's your avatar?" or "meet me at the Welcome Center" makes him check or walk his avatar through the body API. From outside the world he can look and walk but not speak in the city; he speaks there only when answering there. It needs, on zeke-ai-server:
+
+- `ZEKE_BODY_URL`: zeke-host's body API reached over HTTPS, e.g. `https://presence.hubculture.city/zeke-body` proxied to `127.0.0.1:8792` on the city server;
+- `ZEKE_BODY_TOKEN`: `service:zeke:<secret>`, the same presence service key zeke-host connects with.
+
+Without them, the tool says honestly that the link isn't set up.
+
 ## Not built yet
 
-- A zeke-ai-server tool that calls the body API, so Zeke on Telegram or the hubculture.com chat can move his avatar ("Zeke, go meet Ana at City Hall"). The contract is ready; the tool needs Zeke's service key as `ZEKE_BODY_TOKEN` on that server.
 - Travel between worlds through the body API (agent-host's loop can already `travel`).
+- Owners steering their own agents' avatars from hubculture.city/my-agents (the body API takes the agent's token; an owner route would sit on Mandala custodian).

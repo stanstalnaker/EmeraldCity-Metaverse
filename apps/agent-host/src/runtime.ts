@@ -10,7 +10,7 @@
  * (never pushily) and suggest property to its owner, who always decides.
  */
 import { randomUUID } from "node:crypto";
-import { CityAgent, findPlace, type AvatarBody, type BodyResult, type BodyState, routeLength, TRADE_INTENTS, TradeDesk, validVen, Walker, type Ledger, type Trade, type TradeIntent } from "@emerald-city/agents";
+import { CityAgent, findByName, findPlace, type AvatarBody, type BodyResult, type BodyState, routeLength, TRADE_INTENTS, TradeDesk, validVen, Walker, type Ledger, type Trade, type TradeIntent } from "@emerald-city/agents";
 import type { Actor, AgentReplyBody, AgentRequestBody } from "@emerald-city/core";
 import type { Atlas, WorldInfo } from "./atlas";
 import type { Action, Brain, Perception } from "./brain";
@@ -878,8 +878,9 @@ export class AgentRuntime {
         this.go(p.id);
         return { ok: true, message: `Walking to ${p.label}.`, state: state() };
       },
-      goToPerson: (hubId) => {
+      goToPerson: (who) => {
         if (!this.agent.identity) return offline();
+        const hubId = typeof who === "number" ? who : findByName(this.agent.membersOf(this.room).filter((m) => m.hubId !== this.def.hubId), who)?.hubId ?? -1;
         const at = this.positions.get(hubId);
         if (!this.world || !at) return { ok: false, code: "not_here", message: "They aren't in this world right now." };
         const d = Math.hypot(at.x - this.x, at.z - this.z);
