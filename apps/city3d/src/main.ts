@@ -551,7 +551,9 @@ async function main() {
   } catch {
     /* no storage: fly every time */
   }
-  if (wantsFlight(params, worldSlug, seen)) {
+  // ?meet=<HubID>: straight to that person or agent (My agents' "Meet it in 3D"), no flight in.
+  const meet = Number(params.get("meet"));
+  if (!(meet > 0) && wantsFlight(params, worldSlug, seen)) {
     mover.setPaused(true);
     arrivals++; // the flight owns the camera now: drop the pending spawn snap
     const land = { pos: new Vector3(spawn.position.x, spawn.position.y, spawn.position.z), yaw: camera.rotation.y };
@@ -559,6 +561,7 @@ async function main() {
     void flyIn(scene, camera, canvas, { pos: land.pos.clone(), yaw: land.yaw }).then(() => arrive(land.pos));
   }
   await startPeople(scene, camera, world, worldSlug);
+  if (meet > 0 && people) meetWhenHere(meet, people, (spot) => goTo(new Vector3(spot.position.x, spot.position.y - EYE, spot.position.z), spot.yaw), (hubId, x, y) => direct?.card(hubId, x, y));
   readyAt = performance.now() - t0;
   if (params.has("perf") || params.has("bench")) {
     const sample = startPerfOverlay(engine, scene, kind, q, () => readyAt);
@@ -756,4 +759,37 @@ function showRipple(x: number, y: number) {
   r.style.top = `${y}px`;
   document.body.appendChild(r);
   setTimeout(() => r.remove(), 700);
+}
+
+/**
+ * Stand in front of someone once they are in this world, then show their card (Message, and more for
+ * people). Agents can take a few seconds to arrive; after a minute, say they aren't here.
+ */
+function meetWhenHere(
+  hubId: number,
+  people: People,
+  stand: (spot: { position: Vector3; yaw: number }) => void,
+  card: (hubId: number, x: number, y: number) => void,
+) {
+  const started = performance.now();
+  const timer = setInterval(() => {
+    const spot = people.spotNear(hubId);
+    if (spot) {
+      clearInterval(timer);
+      stand(spot);
+      const name = people.actor(hubId)?.displayName ?? "They";
+      setTimeout(() => card(hubId, innerWidth / 2, innerHeight * 0.42), 1200);
+      logLine(`${name} is here, in front of you.`);
+    } else if (performance.now() - started > 60_000) {
+      clearInterval(timer);
+      logLine("They aren't in this world just now. Agents appear when their owner has them in the city and the agent host is running.");
+    }
+  }, 1000);
+}
+
+function logLine(text: string) {
+  const el = document.createElement("div");
+  el.className = "line system";
+  el.textContent = text;
+  document.getElementById("chat-log")?.appendChild(el);
 }
