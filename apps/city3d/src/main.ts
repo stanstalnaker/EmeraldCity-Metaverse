@@ -264,12 +264,27 @@ async function main() {
   };
   canvas.addEventListener("pointerleave", () => hint.classList.remove("open"));
 
+  /**
+   * Run once the press ends, if it was a click and not a drag to look around. The engine gives the canvas
+   * the keyboard on press and again on release, so anything that puts the cursor in a text box has to
+   * come after both: these listeners are on the window's bubble phase, after the canvas's own.
+   */
+  const onRelease = (down: { pointerId: number; clientX: number; clientY: number }, then: () => void) => {
+    const end = (e: PointerEvent) => {
+      if (e.pointerId !== down.pointerId) return;
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+      if (e.type === "pointerup" && Math.hypot(e.clientX - down.clientX, e.clientY - down.clientY) < 10) then();
+    };
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+  };
   // Click a screen to see what it shows.
   scene.onPointerDown = (_evt, pick) => {
     // Someone you can see: a click on them, or just beside them (avatars are slim), opens their card.
     // Zeke, wherever he stands, opens a conversation with him.
     const who = avatarAt(pick?.pickedMesh?.metadata, _evt);
-    if (who === "zeke") return openChat("zeke");
+    if (who === "zeke") return onRelease(_evt, () => openChat("zeke"));
     if (who !== null && direct) return direct.card(who, _evt.clientX, _evt.clientY);
     if (!pick?.hit || !pick.pickedMesh) return;
     if (pick.pickedMesh.metadata?.iconGallery) return showIconGallery();
@@ -403,10 +418,8 @@ async function main() {
     goTo: (hubId) => {
       const spot = people?.spotNear(hubId);
       if (!spot) return false;
-      camera.position.copyFrom(spot.position);
-      camera.rotation.y = spot.yaw;
-      mover.sync();
-      streamer.update(camera.position);
+      // Like every other jump: wait for the buildings there, then stand on the real floor.
+      goTo(new Vector3(spot.position.x, spot.position.y - EYE, spot.position.z), spot.yaw);
       return true;
     },
     siteUrl,
@@ -687,6 +700,11 @@ function openChat(mode: "everyone" | "zeke") {
   $("chat-mode").classList.toggle("zeke", mode === "zeke"); // Zeke's teal and soul icon
   $<HTMLInputElement>("chat-input").placeholder = mode === "zeke" ? "Ask Zeke anything about the city…" : "Say something to everyone here…";
   $<HTMLInputElement>("chat-input").focus();
+  // Show where to type, even when the chat was already open.
+  const form = $("chat-form");
+  form.classList.remove("ask");
+  void form.offsetWidth; // restart the glow
+  form.classList.add("ask");
 }
 
 function esc(t: string) {

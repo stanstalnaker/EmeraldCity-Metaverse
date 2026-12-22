@@ -14,6 +14,7 @@ import {
   type UniversalCamera,
 } from "@babylonjs/core";
 import { deriveSigil, rooms, type Actor, type CallAction, type ClientMessage, type Position, type ServerMessage } from "@emerald-city/core";
+import { standBy } from "./stand";
 import { mandalaTexture, sigilColour } from "./mandala-art";
 
 /**
@@ -47,6 +48,8 @@ interface Avatar {
   root: TransformNode;
   target: Vector3;
   heading: number;
+  /** False until we hear where they are (they just arrived, or their tab is in the background): not drawn yet. */
+  placed: boolean;
   bubble?: { mesh: Mesh; until: number };
   audio?: { panner: PannerNode };
 }
@@ -138,26 +141,27 @@ export class People {
 
   /** Where everyone else in this world is now (for the map). */
   positions(): { x: number; z: number; kind: "human" | "agent" }[] {
-    return [...this.avatars.values()].filter((a) => a.actor.hubId > 0).map((a) => ({ x: a.root.position.x, z: a.root.position.z, kind: a.actor.kind }));
+    return [...this.avatars.values()].filter((a) => a.actor.hubId > 0 && a.placed).map((a) => ({ x: a.root.position.x, z: a.root.position.z, kind: a.actor.kind }));
   }
 
-  /** Everyone else in this world right now, nearest first (agents marked, so people can tell). */
-  here(): { hubId: number; name: string; kind: "human" | "agent"; distance: number }[] {
+  /** Everyone else in this world right now, nearest first (agents marked, so people can tell). Distance is null until we know where they are. */
+  here(): { hubId: number; name: string; kind: "human" | "agent"; distance: number | null }[] {
     const me = this.o.camera.position;
     return [...this.avatars.values()]
       .filter((a) => a.actor.hubId > 0)
-      .map((a) => ({ hubId: a.actor.hubId, name: a.actor.displayName, kind: a.actor.kind, distance: Vector3.Distance(me, a.root.position) }))
-      .sort((x, y) => x.distance - y.distance);
+      .map((a) => ({ hubId: a.actor.hubId, name: a.actor.displayName, kind: a.actor.kind, distance: a.placed ? Vector3.Distance(me, a.target) : null }))
+      .sort((x, y) => (x.distance ?? Infinity) - (y.distance ?? Infinity));
   }
 
-  /** A spot a couple of metres in front of someone, facing them, to stand at after "Go to". */
+  /** Where to stand (eye height) to be face to face with someone after "Go to". Null if we can't see them. */
   spotNear(hubId: number): { position: Vector3; yaw: number } | null {
     const a = this.avatars.get(hubId);
-    if (!a) return null;
-    const p = a.root.position;
-    const ahead = new Vector3(Math.sin(a.heading), 0, Math.cos(a.heading)).scale(2.2);
-    const spot = p.add(ahead);
-    return { position: new Vector3(spot.x, p.y + 1.7, spot.z), yaw: Math.atan2(p.x - spot.x, p.z - spot.z) };
+    if (!a?.placed) return null;
+    const others = [...this.avatars.values()].filter((b) => b !== a && b.placed).map((b) => b.target);
+    if (this.host && !this.host.live) others.push(this.host.root.position);
+    const p = a.target;
+    const { x, z, yaw } = standBy(p, a.heading, others);
+    return { position: new Vector3(x, p.y + 1.7, z), yaw };
   }
 
   private connect() {
@@ -219,6 +223,7 @@ export class People {
         if (a && m.pos.local) {
           a.target.set(m.pos.local.x, this.footing(a.actor, m.pos.local.x, m.pos.local.y, m.pos.local.z), m.pos.local.z);
           if (m.pos.heading !== undefined) a.heading = m.pos.heading;
+          if (!a.placed) this.place(a);
           // A teleport: appear there, rather than streak across the city.
           if (Vector3.Distance(a.root.position, a.target) > 60) a.root.position.copyFrom(a.target);
         }
@@ -363,19 +368,28 @@ export class People {
     if (!a && isZeke(actor) && this.host && !this.host.live) {
       // The real Zeke is here: the figure by the arrival point becomes him and walks where he walks.
       this.host.live = true;
-      a = { actor, root: this.host.root, target: this.host.root.position.clone(), heading: this.host.root.rotation.y };
+      a = { actor, root: this.host.root, target: this.host.root.position.clone(), heading: this.host.root.rotation.y, placed: true };
       this.avatars.set(actor.hubId, a);
     }
     if (!a) {
       const root = makeAvatar(this.o.scene, actor);
-      a = { actor, root, target: root.position.clone(), heading: 0 };
+      root.setEnabled(false); // until we know where they are
+      a = { actor, root, target: root.position.clone(), heading: 0, placed: false };
       this.avatars.set(actor.hubId, a);
     }
     if (pos?.local) {
       a.target.set(pos.local.x, this.footing(actor, pos.local.x, pos.local.y, pos.local.z), pos.local.z);
-      a.root.position.copyFrom(a.target);
-      if (pos.heading !== undefined) a.heading = a.root.rotation.y = pos.heading;
+      if (pos.heading !== undefined) a.heading = pos.heading;
+      this.place(a);
     }
+  }
+
+  /** Put someone straight where they are, and show them. */
+  private place(a: Avatar) {
+    a.placed = true;
+    a.root.position.copyFrom(a.target);
+    a.root.rotation.y = a.heading;
+    a.root.setEnabled(true);
   }
 
   private remove(hubId: number) {
