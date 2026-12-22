@@ -6,7 +6,7 @@
  *
  * One presence connection, many rooms: Zeke is in each world at once, as befits an AI.
  */
-import { findByName, Walker, type XZ } from "@emerald-city/agents";
+import { findByName, HOW_TO_MOVE, Journey, sensibleMode, travelVerb, type TravelMode, type TravelRequest, type XZ } from "@emerald-city/agents";
 import type { WorldInfo } from "@emerald-city/agents/atlas";
 import type { Actor, Position } from "@emerald-city/core";
 
@@ -45,11 +45,21 @@ export interface ZekeBody {
   where: string;
   walking: boolean;
   walking_to?: string;
+  /** How he is moving now: walk, fly or teleport. */
+  moving?: TravelMode;
+  /** Seconds until he arrives where he's going. */
+  eta_seconds?: number;
+  /** How far he is from the person asking, in metres; "unknown" when he can't see where they are. */
+  distance_to_asker_m?: number | "unknown";
   /** The person he is standing with. */
   with?: string;
   people_here: string[];
-  /** Places he can walk to here. */
+  /** Places he can go to here. */
   places: string[];
+  /** The other worlds he is in at the same time. */
+  other_worlds: string[];
+  /** How he can get around (walk, fly, teleport, worlds). */
+  how_to_move: string[];
 }
 
 export interface RoundsOptions {
@@ -71,9 +81,12 @@ interface WorldState {
   next: number;
   at: XZ;
   heading: number;
-  walker: Walker | null;
-  /** Where the current walk ends: a stop, or a person. */
-  goal: { stop?: Stop; person?: number } | null;
+  /** The trip under way (walking, flying or teleporting), if any. */
+  trip: Journey | null;
+  lift: number;
+  /** Where the current trip ends: a stop, or a person (with how he was asked to travel to them). */
+  goal: { stop?: Stop; person?: number; mode?: TravelRequest; /** Asked for: nobody else passing by pulls him away. */ requested?: boolean } | null;
+  replannedAt: number;
   waitUntil: number;
   announced: Map<string, number>;
   lastSent: number;
@@ -90,7 +103,7 @@ export class ZekeRounds {
     for (const w of o.worlds) {
       const stops = ROUNDS[w.slug] ?? defaultStops(w);
       const first = stops[0] ?? { label: "Arrival", x: w.arrival.x, z: w.arrival.z, stay: 120 };
-      this.states.set(w.room, { w, stops: stops.length ? stops : [first], next: 0, at: [first.x, first.z], heading: 0, walker: null, goal: { stop: first }, waitUntil: 0, announced: new Map(), lastSent: 0 });
+      this.states.set(w.room, { w, stops: stops.length ? stops : [first], next: 0, at: [first.x, first.z], heading: 0, trip: null, lift: 0, goal: { stop: first }, replannedAt: 0, waitUntil: 0, announced: new Map(), lastSent: 0 });
     }
   }
 
@@ -102,27 +115,36 @@ export class ZekeRounds {
   whereIs(room: string): string | null {
     const s = this.states.get(room);
     if (!s) return null;
-    if (s.walker && s.goal?.stop) return `on my way to ${s.goal.stop.label}`;
-    if (s.goal?.person !== undefined) return "with someone just now";
+    if (s.trip && s.goal?.stop) return `${travelVerb(s.trip.mode).toLowerCase()} to ${s.goal.stop.label}`;
+    if (s.goal?.person !== undefined) return s.trip ? `on my way to ${this.nameIn(room, s.goal.person)}` : `with ${this.nameIn(room, s.goal.person)}`;
     const stop = s.goal?.stop ?? s.stops[(s.next + s.stops.length - 1) % s.stops.length];
     return stop ? `at ${stop.label}` : null;
   }
 
   /** Zeke's body in one world, for his brain (the "zeke_body" context and the body API). */
-  body(room: string): ZekeBody | null {
+  body(room: string, askerId?: number): ZekeBody | null {
     const s = this.states.get(room);
     if (!s) return null;
+    const asker = askerId !== undefined ? this.where.get(room)?.get(askerId) : undefined;
     const people = this.o.agent.membersOf(room).filter((a) => a.kind === "human" || a.kind === "agent");
     return {
       world: s.w.slug,
       world_name: s.w.name,
       where: this.whereIs(room) ?? "here",
-      walking: !!s.walker,
-      ...(s.goal?.stop && s.walker ? { walking_to: s.goal.stop.label } : {}),
-      ...(s.goal?.person !== undefined ? { with: this.o.agent.membersOf(room).find((a) => a.hubId === s.goal!.person)?.displayName ?? "someone" } : {}),
+      walking: !!s.trip,
+      ...(s.trip ? { moving: s.trip.mode, eta_seconds: s.trip.eta } : {}),
+      ...(askerId !== undefined ? { distance_to_asker_m: asker ? Math.round(Math.hypot(asker[0] - s.at[0], asker[1] - s.at[1])) : "unknown" as const } : {}),
+      ...(s.goal?.stop && s.trip ? { walking_to: s.goal.stop.label } : {}),
+      ...(s.goal?.person !== undefined ? { with: this.nameIn(room, s.goal.person) } : {}),
       people_here: people.filter((a) => a.hubId !== this.self()).map((a) => (a.kind === "agent" ? `${a.displayName} (AI agent)` : a.displayName)).slice(0, 20),
       places: this.placesIn(s).map((p) => p.label),
+      other_worlds: [...this.states.values()].filter((o) => o !== s).map((o) => o.w.name),
+      how_to_move: HOW_TO_MOVE,
     };
+  }
+
+  private nameIn(room: string, hubId: number): string {
+    return this.o.agent.membersOf(room).find((a) => a.hubId === hubId)?.displayName ?? "someone";
   }
 
   /** The world a person is in now (by their last known position), or null. */
@@ -135,14 +157,14 @@ export class ZekeRounds {
    * Walk to a named place in a world ("Arrival", "the Welcome Center", "Nightclub") and stay a
    * while. Returns the place's label, or null if there's no such place.
    */
-  goToPlace(room: string, query: string, stayS = 300): string | null {
+  goToPlace(room: string, query: string, stayS = 300, mode: TravelRequest = "auto"): string | null {
     const s = this.states.get(room);
     if (!s) return null;
     const place = matchPlace(this.placesIn(s), query);
     if (!place) return null;
     const stop: Stop = { label: place.label, x: place.x, z: place.z, stay: stayS };
-    s.goal = { stop };
-    s.walker = new Walker(this.route(s, [stop.x, stop.z]), this.o.speed ?? 1.6);
+    s.goal = { stop, requested: true };
+    s.trip = this.journey(s, [stop.x, stop.z], sensibleMode(mode, Math.hypot(stop.x - s.at[0], stop.z - s.at[1])));
     return stop.label;
   }
 
@@ -156,10 +178,10 @@ export class ZekeRounds {
   }
 
   /** Walk over to a person (in whichever world they're in). Returns the room, or null if they aren't seen anywhere. */
-  goToPerson(hubId: number, room?: string): string | null {
+  goToPerson(hubId: number, room?: string, mode: TravelRequest = "auto"): string | null {
     const r = room && this.where.get(room)?.has(hubId) ? room : this.worldOf(hubId);
     if (!r) return null;
-    this.attend(r, hubId, Infinity);
+    this.attend(r, hubId, { maxDistance: Infinity, mode, requested: true });
     return r;
   }
 
@@ -188,33 +210,69 @@ export class ZekeRounds {
     this.where.get(room)?.delete(hubId);
   }
 
-  /** Someone spoke to Zeke: go and stand with them (if they're in this world and not far). */
-  attend(room: string, hubId: number, maxDistance = 400) {
+  /**
+   * Go and be with someone: when they speak to him nearby (within `maxDistance`), when they arrive,
+   * or when his brain decides to. He stays with them for `attendS` from the moment he ARRIVES, and
+   * follows if they move on (they may walk, fly or teleport away), instead of going back to his rounds.
+   *
+   * `requested` means he was asked to: until he has been there, people merely arriving or talking
+   * nearby don't divert him. Returns false when he isn't going (can't see them, too far, or busy).
+   */
+  attend(room: string, hubId: number, opts: { maxDistance?: number; mode?: TravelRequest; requested?: boolean } = {}): boolean {
+    const { maxDistance = 400, mode = "auto", requested = false } = opts;
     const s = this.states.get(room);
     const p = this.where.get(room)?.get(hubId);
-    if (!s || !p) return;
+    if (!s || !p) return false;
+    const same = s.goal?.person === hubId;
+    if (!requested && s.goal?.requested && (s.trip || this.now() < s.waitUntil)) {
+      if (same && !s.trip) s.waitUntil = this.now() + (this.o.attendS ?? 180) * 1000;
+      return same;
+    }
     const d = Math.hypot(p[0] - s.at[0], p[1] - s.at[1]);
-    if (d > maxDistance) return;
-    // Stop 4 m short, facing them: close enough to talk, not in their face.
-    const k = d > 4 ? (d - 4) / d : 0;
-    const to: XZ = [s.at[0] + (p[0] - s.at[0]) * k, s.at[1] + (p[1] - s.at[1]) * k];
-    s.walker = d > 4.5 ? new Walker(this.route(s, to), this.o.speed ?? 1.6) : null;
-    s.goal = { person: hubId };
+    if (d > maxDistance) return false;
+    // Already on the way to them the same way: keep going (each message shouldn't restart the trip).
+    if (same && s.trip && s.goal!.mode === mode) {
+      s.goal!.requested ||= requested;
+      return true;
+    }
+    s.goal = { person: hubId, mode, requested };
+    s.waitUntil = this.now() + (this.o.attendS ?? 180) * 1000;
+    this.headFor(s, p);
+    return true;
+  }
+
+  /** Plan the trip to stand 3 m short of where a person is now, facing them. */
+  private headFor(s: WorldState, p: XZ) {
+    const d = Math.hypot(p[0] - s.at[0], p[1] - s.at[1]);
     s.heading = Math.atan2(p[0] - s.at[0], p[1] - s.at[1]);
-    s.waitUntil = this.now() + (this.o.attendS ?? 120) * 1000;
-    if (!s.walker) this.send(s, true);
+    s.replannedAt = this.now();
+    if (d <= 4.5) {
+      s.trip = null;
+      this.send(s, true);
+      return;
+    }
+    const k = (d - 3) / d;
+    s.trip = this.journey(s, [s.at[0] + (p[0] - s.at[0]) * k, s.at[1] + (p[1] - s.at[1]) * k], sensibleMode(s.goal?.mode ?? "auto", d));
   }
 
   /** Advance every world by dt seconds (call ~2x a second). */
   tick(dt: number) {
     const now = this.now();
     for (const [room, s] of this.states) {
-      if (s.walker) {
-        const step = s.walker.step(dt);
+      const person = s.goal?.person;
+      const p = person !== undefined ? this.where.get(room)?.get(person) : undefined;
+      if (s.trip) {
+        // They moved on while he was coming: re-aim at where they are now (at most every 2 s).
+        if (p && Math.hypot(p[0] - s.trip.to[0], p[1] - s.trip.to[1]) > 8 && now - s.replannedAt > 2000) this.headFor(s, p);
+      }
+      if (s.trip) {
+        const step = s.trip.step(dt);
         s.at = [step.x, step.z];
+        s.lift = step.lift;
         if (!step.done) s.heading = step.heading;
         if (step.done) {
-          s.walker = null;
+          s.trip = null;
+          s.lift = 0;
           const stop = s.goal?.stop;
           if (stop) {
             s.waitUntil = now + stop.stay * 1000;
@@ -222,8 +280,9 @@ export class ZekeRounds {
               s.announced.set(stop.label, now);
               this.o.agent.say(room, stop.say);
             }
-          } else if (s.goal?.person !== undefined) {
-            const p = this.where.get(room)?.get(s.goal.person);
+          } else if (person !== undefined) {
+            // Arrived: now the time with them starts.
+            s.waitUntil = now + (this.o.attendS ?? 180) * 1000;
             if (p) s.heading = Math.atan2(p[0] - s.at[0], p[1] - s.at[1]);
           }
         }
@@ -231,20 +290,25 @@ export class ZekeRounds {
         continue;
       }
       if (now < s.waitUntil) {
+        // With someone who walked off: follow them.
+        if (p && Math.hypot(p[0] - s.at[0], p[1] - s.at[1]) > 15 && now - s.replannedAt > 2000) {
+          this.headFor(s, p);
+          continue;
+        }
         // Re-send now and then so newcomers see him (presence keeps the last position anyway).
         if (now - s.lastSent > 30_000) this.send(s, true);
         continue;
       }
-      // On to the next stop.
+      // On to the next stop of his rounds, on foot.
       const stop = s.stops[s.next]!;
       s.next = (s.next + 1) % s.stops.length;
       s.goal = { stop };
-      s.walker = new Walker(this.route(s, [stop.x, stop.z]), this.o.speed ?? 1.6);
+      s.trip = this.journey(s, [stop.x, stop.z], "walk");
     }
   }
 
-  private route(s: WorldState, to: XZ): XZ[] {
-    return s.w.streets ? s.w.streets.route(s.at, to) : [s.at, to];
+  private journey(s: WorldState, to: XZ, mode: TravelRequest): Journey {
+    return new Journey(s.at, to, mode, (a, b) => (s.w.streets ? s.w.streets.route(a, b) : [a, b]), this.o.speed ?? 1.6);
   }
 
   private peopleIn(room: string) {
@@ -256,7 +320,7 @@ export class ZekeRounds {
     if (!force && now - s.lastSent < 400) return;
     s.lastSent = now;
     const [x, z] = s.at;
-    this.o.agent.move(s.w.room, { local: { x: +x.toFixed(2), y: +s.w.ground(x, z).toFixed(2), z: +z.toFixed(2) }, heading: +s.heading.toFixed(3) });
+    this.o.agent.move(s.w.room, { local: { x: +x.toFixed(2), y: +(s.w.ground(x, z) + s.lift).toFixed(2), z: +z.toFixed(2) }, heading: +s.heading.toFixed(3) });
   }
 }
 

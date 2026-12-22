@@ -12,13 +12,15 @@
  * already requires for an agent to move at all. Nobody steers another agent's body.
  *
  *   GET  /body                                  where I am, who is here, where I can go
- *   POST /body/go     { place } | { hub_id } | { name }   walk to a place in my world, or to a person
+ *   POST /body/go     { place } | { hub_id } | { name }, mode?   go to a place in my world, or to a person;
+ *                     mode: walk | fly | teleport | auto (default: by distance)
  *   POST /body/say    { text }                  say something where I stand
  *
  * Authorization: Bearer <the agent's HubID token>. Contract: docs/AGENT-BODY.md.
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Actor } from "@emerald-city/core";
+import { travelMode, type TravelMode, type TravelRequest } from "./travel";
 
 /** What a brain is told about its body (also sent with every in-world question as `body`). */
 export interface BodyState {
@@ -30,12 +32,18 @@ export interface BodyState {
   where: string;
   walking: boolean;
   walking_to?: string;
+  /** How it is moving now. */
+  moving?: TravelMode;
   /** The person it is standing with, if any. */
   with?: string;
   /** Who else is in this world: names, agents marked "(AI agent)". */
   people_here: string[];
-  /** Places it can walk to in this world. */
+  /** Places it can go to in this world. */
   places: string[];
+  /** Other worlds it can travel to (or, for Zeke, is also in). */
+  other_worlds?: string[];
+  /** How it gets around: walk, fly, teleport, worlds (travel.ts HOW_TO_MOVE). */
+  how_to_move?: string[];
 }
 
 export type BodyResult = { ok: true; message: string; state?: BodyState } | { ok: false; code: string; message: string };
@@ -43,9 +51,9 @@ export type BodyResult = { ok: true; message: string; state?: BodyState } | { ok
 /** One avatar's body, as its host runs it. Zeke's body is in several worlds at once; the others are in one. */
 export interface AvatarBody {
   state(world?: string): BodyState;
-  goToPlace(place: string, world?: string): BodyResult;
+  goToPlace(place: string, world?: string, mode?: TravelRequest): BodyResult;
   /** A person by HubID, or by the name they show in the world ("Ana", "Stan Stalnaker"). */
-  goToPerson(who: number | string, world?: string): BodyResult;
+  goToPerson(who: number | string, world?: string, mode?: TravelRequest): BodyResult;
   say(text: string, world?: string): BodyResult;
 }
 
@@ -94,10 +102,11 @@ export async function handleBodyRequest(
   const w = typeof input.world === "string" ? input.world : world;
   let r: BodyResult;
   if (url.pathname === "/body/go") {
+    const mode = travelMode(input.mode);
     const hubId = Number(input.hub_id);
-    if (Number.isInteger(hubId) && hubId > 0) r = body.goToPerson(hubId, w);
-    else if (typeof input.name === "string" && input.name.trim()) r = body.goToPerson(input.name.trim().slice(0, 80), w);
-    else if (typeof input.place === "string" && input.place.trim()) r = body.goToPlace(input.place.trim().slice(0, 80), w);
+    if (Number.isInteger(hubId) && hubId > 0) r = body.goToPerson(hubId, w, mode);
+    else if (typeof input.name === "string" && input.name.trim()) r = body.goToPerson(input.name.trim().slice(0, 80), w, mode);
+    else if (typeof input.place === "string" && input.place.trim()) r = body.goToPlace(input.place.trim().slice(0, 80), w, mode);
     else return fail(422, "invalid_request", "Give a place (\"Arrival\", \"the Nightclub\"), a hub_id or a name to walk to."), true;
   } else if (url.pathname === "/body/say") {
     const text = typeof input.text === "string" ? input.text.trim().slice(0, SAY_MAX) : "";

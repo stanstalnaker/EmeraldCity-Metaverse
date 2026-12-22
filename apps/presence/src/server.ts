@@ -79,7 +79,12 @@ export function startPresenceServer(opts: PresenceServerOptions): WebSocketServe
     const set = rooms.get(room);
     set?.delete(member);
     if (set?.size === 0) rooms.delete(room);
-    broadcast(room, { t: "left", room, hubId: member.actor.hubId });
+    // The same person can be here twice (a second tab, or a reconnect before the old connection times
+    // out). They have only left when their last connection has; until then they are where that one is.
+    const other = [...(set ?? [])].reverse().find((m) => m.actor.hubId === member.actor.hubId);
+    if (!other) return broadcast(room, { t: "left", room, hubId: member.actor.hubId });
+    const pos = other.rooms.get(room);
+    if (pos) broadcast(room, { t: "moved", room, hubId: member.actor.hubId, pos }, other);
   };
 
   wss.on("connection", async (socket: WebSocket, req: IncomingMessage) => {

@@ -1,6 +1,7 @@
 import { isAgent, type Actor, type AgentReplyBody, type AgentRequestBody, type Property } from "@emerald-city/core";
 import type { CityAgent } from "@emerald-city/agents";
 import { buildCityContext, type ZekeClient } from "@emerald-city/zeke-client";
+import { travelMode, type TravelRequest } from "@emerald-city/agents";
 import type { ZekeRounds } from "./rounds";
 
 export interface ZekeHostOptions {
@@ -65,15 +66,17 @@ export function startZekeHost(o: ZekeHostOptions): { stop: () => void } {
         property: property ? { id: property.id, name: property.name, message: property.message } : null,
         present: room ? agent.membersOf(room).map((m) => m.displayName) : undefined,
         intent,
-        body: o.rounds && room?.startsWith("world:") ? o.rounds.body(room) ?? undefined : undefined,
+        body: o.rounds && room?.startsWith("world:") ? o.rounds.body(room, asker.hubId) ?? undefined : undefined,
       }),
     });
     if (answer.threadId) threads.set(key, { id: answer.threadId, at: now() });
     // His brain moves his body with a walk tag (zeke-ai-server prompts/system.py CITY_BODY_GUIDE).
-    const { text: said, walk } = takeWalk(answer.text);
+    const { text: said, walk, mode } = takeWalk(answer.text);
     if (walk && room && o.rounds) {
-      if (walk === "you") o.rounds.attend(room, asker.hubId, Infinity);
-      else o.rounds.goToPlace(room, walk);
+      // If he can't actually go, he says so rather than leave someone waiting.
+      if (walk === "you") {
+        if (!o.rounds.attend(room, asker.hubId, { maxDistance: Infinity, mode, requested: true })) return `${said}\n(I can't see where you are just yet. Take a step or two and ask me again.)`.trim();
+      } else if (!o.rounds.goToPlace(room, walk, 300, mode)) return `${said}\n(I couldn't find a place called ${walk} in this world.)`.trim();
     }
     return said;
   };
@@ -147,15 +150,20 @@ export function startZekeHost(o: ZekeHostOptions): { stop: () => void } {
   };
 }
 
-/** Splits Zeke's walk tag ("[[walk: Arrival]]", "[[walk: you]]") off his answer. Only the last tag counts. */
-export function takeWalk(answer: string): { text: string; walk: string | null } {
+/**
+ * Splits Zeke's move tag off his answer: "[[go: Arrival]]", "[[fly: City Hall]]",
+ * "[[teleport: you]]", "[[walk: you]]". "go" picks the way by distance. Only the last tag counts.
+ */
+export function takeWalk(answer: string): { text: string; walk: string | null; mode: TravelRequest } {
   let walk: string | null = null;
+  let mode: TravelRequest = "auto";
   const text = answer
-    .replace(/\[\[\s*walk\s*:\s*([^\]\n]{1,80}?)\s*\]\]/gi, (_m, to: string) => {
+    .replace(/\[\[\s*(go|walk|fly|teleport)\s*:\s*([^\]\n]{1,80}?)\s*\]\]/gi, (_m, how: string, to: string) => {
       walk = /^(you|me|them|the person)$/i.test(to.trim()) ? "you" : to.trim();
+      mode = travelMode(how);
       return "";
     })
     .replace(/[ \t]+\n/g, "\n")
     .trim();
-  return { text, walk };
+  return { text, walk, mode };
 }

@@ -76,6 +76,8 @@
       #chat-mode.zeke { background: linear-gradient(135deg, var(--zeke), var(--zeke-blue)); border-color: transparent; color: #fff; padding-left: 8px; }
       #chat-mode.zeke::before { content: ""; width: 20px; height: 20px; border-radius: 50%; background: url(/brand/zeke-soul.png) center / cover; }
       #chat-form { display: flex; gap: 6px; padding: 6px; border-radius: 13px; }
+      #chat-form.ask { animation: ask 1.4s ease-out; }
+      @keyframes ask { 0%, 40% { box-shadow: 0 0 0 3px #1fc7db; } 100% { box-shadow: 0 0 0 3px #1fc7db00; } }
       #chat-form input { flex: 1; min-width: 0; padding: 0 10px; height: 36px; border-radius: 9px; border: 0; background: transparent; outline: none; }
       #chat-form input::placeholder { color: var(--muted); }
       #chat-mode { height: 36px; font-size: 12px; }

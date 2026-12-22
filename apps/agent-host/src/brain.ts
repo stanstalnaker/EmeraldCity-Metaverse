@@ -6,7 +6,7 @@
  * QEM (so he knows the city, the people and the market) and Claude, and reports the tokens used,
  * which the host charges to the agent's Ven budget. The script brain is for demos and tests.
  */
-import type { Trade } from "@emerald-city/agents";
+import { travelMode, type Trade, type TravelMode, type TravelRequest } from "@emerald-city/agents";
 
 export interface Perception {
   now: string;
@@ -28,7 +28,11 @@ export interface Perception {
   /** What it remembered before, and leads it found (newest first). */
   memory?: { kind: "memory" | "lead"; text: string; at: string }[];
   /** Where the agent is: island (world) and nearest named place. */
-  location: { island: string; world: string | null; near: string | null; walking: boolean };
+  location: { island: string; world: string | null; near: string | null; walking: boolean; moving?: TravelMode; etaSeconds?: number };
+  /** How it can get around (travel.ts HOW_TO_MOVE). */
+  howToMove?: string[];
+  /** The tasks it set itself: open ones first, then the last few it finished. */
+  agenda?: Task[];
   /** Places on this island, and islands it can travel to. */
   places: { id: string; label: string; kind: string; distance: number }[];
   islands: { slug: string; name: string; has3d: boolean }[];
@@ -48,8 +52,23 @@ export interface Perception {
   budget: { venLeft: number; paused: boolean };
 }
 
+/** Something an agent decided, by itself, to get done. */
+export interface Task {
+  id: string;
+  text: string;
+  status: "open" | "done";
+  at: string;
+  /** How it turned out, once done. */
+  result?: string;
+}
+
 export type Action =
-  | { do: "go"; place: string }
+  | { do: "go"; place: string; mode?: TravelRequest }
+  /** Go over to someone in the same world. */
+  | { do: "come"; to: number; mode?: TravelRequest }
+  /** Set itself tasks that serve its owner's goals. */
+  | { do: "plan"; tasks: string[] }
+  | { do: "done"; task: string; result?: string }
   | { do: "travel"; island: string }
   | { do: "say"; text: string }
   | { do: "ask"; to: number | string; text: string }
@@ -80,7 +99,7 @@ export interface Brain {
   decide(p: Perception): Promise<Decision>;
 }
 
-const ACTIONS = new Set(["go", "travel", "say", "ask", "offer", "counter", "accept", "decline", "wait", "report", "remember", "lead", "sell", "propose_property"]);
+const ACTIONS = new Set(["go", "come", "plan", "done", "travel", "say", "ask", "offer", "counter", "accept", "decline", "wait", "report", "remember", "lead", "sell", "propose_property"]);
 
 /** Keep only well-formed actions (Zeke's output is untrusted input to the world). */
 export function cleanActions(raw: unknown): Action[] {
@@ -91,7 +110,14 @@ export function cleanActions(raw: unknown): Action[] {
     const x = a as Record<string, unknown>;
     const str = (k: string, max = 500) => (typeof x[k] === "string" ? (x[k] as string).slice(0, max) : undefined);
     switch (x.do) {
-      case "go": if (str("place")) out.push({ do: "go", place: str("place")! }); break;
+      case "go": if (str("place")) out.push({ do: "go", place: str("place")!, ...(x.mode ? { mode: travelMode(x.mode) } : {}) }); break;
+      case "come": if (typeof x.to === "number" && Number.isInteger(x.to) && x.to > 0) out.push({ do: "come", to: x.to, ...(x.mode ? { mode: travelMode(x.mode) } : {}) }); break;
+      case "plan": {
+        const tasks = (Array.isArray(x.tasks) ? x.tasks : []).filter((t): t is string => typeof t === "string" && !!t.trim()).slice(0, 3).map((t) => t.trim().slice(0, 200));
+        if (tasks.length) out.push({ do: "plan", tasks });
+        break;
+      }
+      case "done": if (str("task")) out.push({ do: "done", task: str("task", 40)!, ...(str("result", 300) ? { result: str("result", 300) } : {}) }); break;
       case "travel": if (str("island")) out.push({ do: "travel", island: str("island")! }); break;
       case "say": if (str("text")) out.push({ do: "say", text: str("text", 600)! }); break;
       case "report": if (str("text")) out.push({ do: "report", text: str("text", 1000)! }); break;

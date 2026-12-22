@@ -34,7 +34,7 @@ describe("Zeke's rounds", () => {
     // After the stay he heads for Emerald Plaza.
     t += 200_000;
     r.tick(1);
-    expect(r.whereIs("world:emerald-city")).toBe("on my way to Emerald Plaza");
+    expect(r.whereIs("world:emerald-city")).toBe("walking to Emerald Plaza");
   });
 
   it("walks Davos between the Hub Culture pavilions along the streets", () => {
@@ -70,7 +70,7 @@ describe("Zeke's rounds", () => {
     const d = Math.hypot(p.x - 100, p.z - 392);
     expect(d).toBeGreaterThan(3);
     expect(d).toBeLessThan(5);
-    expect(r.whereIs("world:emerald-city")).toBe("with someone just now");
+    expect(r.whereIs("world:emerald-city")).toBe("with Stan");
   });
 
   it("ignores people too far away or not seen", () => {

@@ -24,7 +24,8 @@ export interface PersonHere {
   hubId: number;
   name: string;
   kind: "human" | "agent";
-  distance: number;
+  /** Null until we know where they are. */
+  distance: number | null;
 }
 
 export interface MyAgent {
@@ -186,8 +187,19 @@ export function setupServices(o: {
   let briefMsg: { text: string; ok: boolean } | null = null;
   const open = new Set<Panel>();
 
+  // The list refreshes while it is open. Rows keep their places (nearest first when it opened, newcomers
+  // at the end), and stay put during a press, so the button you press is the person you chose.
+  let rowOrder: number[] = [];
+  let pressing = false;
+  const inOrder = (here: PersonHere[]) => {
+    rowOrder = [...rowOrder.filter((id) => here.some((p) => p.hubId === id)), ...here.map((p) => p.hubId).filter((id) => !rowOrder.includes(id))];
+    return [...here].sort((a, b) => rowOrder.indexOf(a.hubId) - rowOrder.indexOf(b.hubId));
+  };
+  const away = (p: PersonHere) => (p.distance === null ? "Just arriving" : p.distance < 1000 ? `${Math.round(p.distance)} m away` : `${(p.distance / 1000).toFixed(1)} km away`);
+
   const show = (p: Panel, on?: boolean) => {
     const want = on ?? !open.has(p);
+    if (want && p === "people" && !open.has(p)) rowOrder = [];
     for (const other of ["people", "wallet", "profile"] as Panel[]) {
       $(`${other}-panel`).classList.toggle("open", want && other === p);
       if (other !== p || !want) open.delete(other);
@@ -248,6 +260,7 @@ export function setupServices(o: {
     const b = (e.target as HTMLElement).closest<HTMLButtonElement>("button[data-tab]");
     if (!b) return;
     tab = b.dataset.tab as typeof tab;
+    rowOrder = [];
     renderPeople();
     if (tab === "friends" && !friends.length) void loadFriends();
     if (tab === "agents" && !agents) void loadAgents();
@@ -288,7 +301,7 @@ export function setupServices(o: {
     const launch = agents?.launchUrl ?? AGENT_LAUNCH_URL;
     return `
       <div class="kicker">In this world now</div>
-      ${inWorld.length ? inWorld.map((p) => personRow(p.hubId, p.name, "agent", `${Math.round(p.distance)} m away`, true)).join("") : `<p class="muted">No agents here right now.</p>`}
+      ${inWorld.length ? inWorld.map((p) => personRow(p.hubId, p.name, "agent", away(p), p.distance !== null)).join("") : `<p class="muted">No agents here right now.</p>`}
       <div class="kicker">Your agents</div>
       ${!agents ? `<p class="muted">Loading your agents…</p>` : mine.length
         ? mine.map((a) => personRow(a.id, a.name, "agent", hereIds.has(a.id) ? "Here now" : a.inCity ? "In the city" : a.status === "active" ? "At home" : a.status, hereIds.has(a.id), null, true) + (briefOpen === a.id ? briefForm(a) : "")).join("")
@@ -365,13 +378,13 @@ export function setupServices(o: {
   function renderPeople() {
     document.querySelectorAll<HTMLButtonElement>("#people-tabs button").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
     const q = $<HTMLInputElement>("people-search").value.trim().toLowerCase();
-    const here = o.here();
+    const here = inOrder(o.here());
     const hereIds = new Set(here.map((p) => p.hubId));
     let rows: string;
     if (tab === "here") {
       const list = here.filter((p) => !q || p.name.toLowerCase().includes(q));
       rows = list.length
-        ? list.map((p) => personRow(p.hubId, p.name, p.kind, `${p.distance < 1000 ? Math.round(p.distance) + " m away" : (p.distance / 1000).toFixed(1) + " km away"}`, true)).join("")
+        ? list.map((p) => personRow(p.hubId, p.name, p.kind, away(p), p.distance !== null)).join("")
         : `<p class="muted">${here.length ? "Nobody matches." : "Nobody else is in this world right now. Your friends are in the Friends tab."}</p>`;
     } else if (tab === "agents") {
       rows = agentRows(here, q);
@@ -404,6 +417,8 @@ export function setupServices(o: {
       void tell(form, Number(form.dataset.agent));
     }
   });
+  $("people-list").addEventListener("pointerdown", () => (pressing = true));
+  for (const end of ["pointerup", "pointercancel"]) window.addEventListener(end, () => setTimeout(() => (pressing = false)), true);
   $("people-list").addEventListener("click", (e) => {
     const b = (e.target as HTMLElement).closest<HTMLButtonElement>("button[data-act]");
     const form = b?.closest<HTMLFormElement>("form.brief");
@@ -466,7 +481,7 @@ export function setupServices(o: {
   };
 
   // Keep "here now" fresh while the panel is open.
-  setInterval(() => open.has("people") && tab === "here" && renderPeople(), 2000);
+  setInterval(() => open.has("people") && tab === "here" && !pressing && renderPeople(), 2000);
   // The count on the People button stays right with the panel closed too.
   setInterval(() => ($("people-count").textContent = String(o.here().length)), 2000);
   return {

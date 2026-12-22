@@ -47,6 +47,31 @@ describe("presence server", () => {
     expect(await closed).toBe(4401);
   });
 
+  it("keeps someone in the room until their last connection closes", async () => {
+    const room = "world:two-tabs";
+    const ana = connect("human:41:Ana"), ben = connect("human:42:Ben");
+    const join = async (c: ReturnType<typeof connect>) => {
+      await c.next((m) => m.t === "welcome");
+      c.send({ t: "join", room });
+      await c.next((m) => m.t === "roster");
+    };
+    await join(ana);
+    await join(ben);
+    const at = (x: number) => ({ local: { x, y: 0, z: 5 }, heading: 1 });
+    ben.send({ t: "move", room, pos: at(10) });
+    await ana.next((m) => m.t === "moved");
+    const second = connect("human:42:Ben");
+    await join(second);
+    second.send({ t: "move", room, pos: at(90) });
+    await ana.next((m) => m.t === "moved");
+    second.ws.close();
+    // Not "left": he is still here, where his first tab is.
+    expect(await ana.next((m) => m.t === "moved" || m.t === "left")).toMatchObject({ t: "moved", hubId: 42, pos: at(10) });
+    ben.ws.close();
+    expect(await ana.next((m) => m.t === "moved" || m.t === "left")).toMatchObject({ t: "left", hubId: 42 });
+    ana.ws.close();
+  });
+
   it("lets humans and agents see each other in a property room, with server-assigned identity", async () => {
     const human = connect("human:1:Stan");
     expect(await human.next((m) => m.t === "welcome")).toMatchObject({ self: { kind: "human", hubId: 1 } });
