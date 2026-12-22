@@ -19,7 +19,7 @@
  * HubID (GET /user); in development "human:<id>:<name>" tokens are accepted, as in presence.
  */
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import type { SandboxLedger } from "@emerald-city/agents";
+import { handleBodyRequest, type BodyIdentity, type SandboxLedger } from "@emerald-city/agents";
 import type { AgentRuntime } from "./runtime";
 
 export type OwnerResolver = (token: string) => Promise<number>;
@@ -44,7 +44,7 @@ export function hubIdOwners(apiUrl: string, publicKey: string): OwnerResolver {
   };
 }
 
-export function startApi(o: { port: number; runtimes: Map<number, AgentRuntime>; owners: OwnerResolver; ledger: SandboxLedger | null; corsOrigins: string[] }) {
+export function startApi(o: { port: number; runtimes: Map<number, AgentRuntime>; owners: OwnerResolver; ledger: SandboxLedger | null; corsOrigins: string[]; bodies?: BodyIdentity }) {
   const json = (req: IncomingMessage, res: ServerResponse, status: number, body: unknown) => {
     const origin = req.headers.origin ?? "";
     res.writeHead(status, {
@@ -77,6 +77,11 @@ export function startApi(o: { port: number; runtimes: Map<number, AgentRuntime>;
       return res.end();
     }
     if (url.pathname === "/health") return json(req, res, 200, { ok: true, agents: o.runtimes.size });
+    // An agent's own body, for its brain: the agent's HubID token, not its owner's (packages/agents body.ts).
+    if (o.bodies && (url.pathname === "/body" || url.pathname.startsWith("/body/"))) {
+      await handleBodyRequest(req, res, { identify: o.bodies, body: (id) => o.runtimes.get(id)?.body() });
+      return;
+    }
 
     let owner: number;
     try {

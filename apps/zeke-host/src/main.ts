@@ -8,7 +8,11 @@
  * arriving and walks over to anyone who speaks to him. ZEKE_WALK=0 keeps him still.
  */
 import { CityAgent } from "@emerald-city/agents";
+import { createServer } from "node:http";
+import { handleBodyRequest } from "@emerald-city/agents";
 import { hubIdFromEnv } from "@emerald-city/hubid-client";
+import { devResolver, hubIdRemoteResolver, parseServiceKeys, withServiceKeys } from "@emerald-city/hubid-client/identity";
+import { zekeBody } from "./body";
 import { zekeFromEnv } from "@emerald-city/zeke-client";
 import { loadWorld, type WorldInfo } from "@emerald-city/agents/atlas";
 import { startZekeHost } from "./host";
@@ -33,7 +37,7 @@ const worlds = rooms
   .filter((r) => r.startsWith("world:"))
   .map((r) => loadWorld(r.slice(6)))
   .filter((w): w is WorldInfo => !!w);
-const rounds = process.env.ZEKE_WALK === "0" ? undefined : new ZekeRounds({ agent, worlds });
+const rounds = process.env.ZEKE_WALK === "0" ? undefined : new ZekeRounds({ agent, worlds, selfHubId: () => agent.identity?.hubId });
 if (rounds) {
   let last = Date.now();
   setInterval(() => {
@@ -51,6 +55,21 @@ startZekeHost({
   rounds,
   worldNames: Object.fromEntries(worlds.map((w) => [w.room, w.name])),
 });
+
+// Zeke's body for his brain (packages/agents body.ts). His brain (zeke-ai-server) calls it with his
+// presence service key, the same credential his body connects with; HubID tokens of other agents
+// are refused (they aren't his body). ZEKE_BODY_PORT=0 turns it off.
+const bodyPort = Number(process.env.ZEKE_BODY_PORT ?? 8792);
+if (rounds && bodyPort > 0) {
+  const body = zekeBody({ rounds, say: (room, text) => agent.say(room, text), online: () => !!agent.identity });
+  const services = parseServiceKeys(process.env.PRESENCE_SERVICE_KEYS);
+  const identify = withServiceKeys(services, process.env.NODE_ENV === "production" ? hubIdRemoteResolver({ hubid }) : devResolver());
+  createServer((req, res) => {
+    void handleBodyRequest(req, res, { identify, body: (id) => (id === agent.identity?.hubId ? body : undefined) }).then((handled) => {
+      if (!handled) res.writeHead(404).end();
+    });
+  }).listen(bodyPort, process.env.ZEKE_BODY_HOST ?? "127.0.0.1", () => console.log(`Zeke's body API on :${bodyPort}`));
+}
 
 agent.on("ready", (self) => console.log(`Zeke online as HubID ${self.hubId}`));
 agent.on("error", (code, msg) => console.error(`[${code}] ${msg}`));

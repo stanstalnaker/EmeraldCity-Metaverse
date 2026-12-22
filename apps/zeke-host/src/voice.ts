@@ -23,6 +23,7 @@ import type { RemoteParticipant } from "@livekit/rtc-node";
 import { z } from "zod";
 import { hubIdFromEnv } from "@emerald-city/hubid-client";
 import { buildCityContext, zekeFromEnv } from "@emerald-city/zeke-client";
+import { takeWalk } from "./host";
 
 export const ZEKE_VOICE_AGENT_NAME = process.env.LIVEKIT_CONCIERGE_AGENT ?? "zeke-concierge";
 
@@ -75,7 +76,7 @@ export default defineAgent({
           }),
         });
         if (answer.threadId) threads.set(asker.hubId, answer.threadId);
-        return answer.text || "Zeke has no answer for that yet.";
+        return takeWalk(answer.text).text || "Zeke has no answer for that yet.";
       },
     });
 

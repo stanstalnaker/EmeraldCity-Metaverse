@@ -147,6 +147,8 @@ export interface CityContextInput {
   /** Names of others present in the room. */
   present?: string[];
   intent?: string;
+  /** Zeke's own body in this world (server state from zeke-host's rounds), so he can say where he is and walk to people. */
+  body?: object;
 }
 
 const clip = (s: string, n: number) => s.replace(/[\u0000-\u001f]/g, " ").slice(0, n);
@@ -177,6 +179,7 @@ export function buildCityContext(c: CityContextInput): Record<string, unknown> {
       : {}),
     ...(c.present?.length ? { present: c.present.slice(0, 20).map((n) => clip(n, 80)) } : {}),
     ...(c.intent ? { intent: clip(c.intent, 64) } : {}),
+    ...(c.body ? { body: c.body } : {}),
   };
 }
 

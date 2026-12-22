@@ -237,3 +237,4 @@ export class CityAgent extends EventEmitter<AgentEvents> {
 
 export * from "./nav";
 export * from "./trade";
+export * from "./body";

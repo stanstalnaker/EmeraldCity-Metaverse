@@ -15,7 +15,8 @@
     "@emerald-city/agents": "workspace:*",
     "@emerald-city/archipelago": "workspace:*",
     "@emerald-city/core": "workspace:*",
-    "@emerald-city/world": "workspace:*"
+    "@emerald-city/world": "workspace:*",
+    "@emerald-city/hubid-client": "workspace:*"
   },
   "devDependencies": {
     "tsx": "^4.19.0"

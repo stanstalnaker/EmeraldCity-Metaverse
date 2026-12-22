@@ -10,7 +10,7 @@
  * (never pushily) and suggest property to its owner, who always decides.
  */
 import { randomUUID } from "node:crypto";
-import { CityAgent, findPlace, routeLength, TRADE_INTENTS, TradeDesk, validVen, Walker, type Ledger, type Trade, type TradeIntent } from "@emerald-city/agents";
+import { CityAgent, findByName, findPlace, type AvatarBody, type BodyResult, type BodyState, routeLength, TRADE_INTENTS, TradeDesk, validVen, Walker, type Ledger, type Trade, type TradeIntent } from "@emerald-city/agents";
 import type { Actor, AgentReplyBody, AgentRequestBody } from "@emerald-city/core";
 import type { Atlas, WorldInfo } from "./atlas";
 import type { Action, Brain, Perception } from "./brain";
@@ -847,6 +847,56 @@ export class AgentRuntime {
       ...(this.quotes.length ? { quotes: this.quotes.slice(-10).map(({ id, to, toName, item, priceVen, status }) => ({ id, to, toName, item, priceVen, status })) } : {}),
       ...(this.waiting().length ? { waiting: this.waiting() } : {}),
       budget: { venLeft: ven, paused: !!this.paused },
+    };
+  }
+
+  /**
+   * This agent's body for its brain outside the decision loop (packages/agents body.ts): the same
+   * abilities Zeke's body has, served by agent-host at /body with the agent's own HubID token.
+   */
+  body(): AvatarBody {
+    const state = (): BodyState => {
+      const members = this.agent.membersOf(this.room).filter((m) => m.hubId !== this.def.hubId);
+      return {
+        online: !!this.agent.identity,
+        world: this.world?.slug ?? null,
+        world_name: this.world ? this.islandName : null,
+        where: this.walker ? "walking" : this.nearName ? `at ${this.nearName}` : this.world ? `on ${this.islandName}` : "not in a 3D world",
+        walking: !!this.walker,
+        people_here: members.map((m) => (m.kind === "agent" ? `${m.displayName} (AI agent)` : m.displayName)).slice(0, 20),
+        places: (this.world?.places ?? []).map((p) => p.label).slice(0, 40),
+      };
+    };
+    const offline = (): BodyResult => ({ ok: false, code: "offline", message: "My avatar isn't connected to the city right now." });
+    return {
+      state,
+      goToPlace: (place) => {
+        if (!this.agent.identity) return offline();
+        if (!this.world) return { ok: false, code: "no_world", message: `There are no streets on ${this.islandName} yet.` };
+        const p = findPlace(this.world.places, place);
+        if (!p) return { ok: false, code: "no_such_place", message: `There's no place called "${place}" here.` };
+        this.go(p.id);
+        return { ok: true, message: `Walking to ${p.label}.`, state: state() };
+      },
+      goToPerson: (who) => {
+        if (!this.agent.identity) return offline();
+        const hubId = typeof who === "number" ? who : findByName(this.agent.membersOf(this.room).filter((m) => m.hubId !== this.def.hubId), who)?.hubId ?? -1;
+        const at = this.positions.get(hubId);
+        if (!this.world || !at) return { ok: false, code: "not_here", message: "They aren't in this world right now." };
+        const d = Math.hypot(at.x - this.x, at.z - this.z);
+        const k = d > 3 ? (d - 3) / d : 0;
+        const to: [number, number] = [this.x + (at.x - this.x) * k, this.z + (at.z - this.z) * k];
+        const route = this.world.streets ? this.world.streets.route([this.x, this.z], to) : ([[this.x, this.z], to] as [number, number][]);
+        this.walker = new Walker(route, this.def.walkSpeed ?? 1.4);
+        this.log("moved", `Walking over to ${this.nameOf(hubId)}`);
+        return { ok: true, message: "Walking over to them.", state: state() };
+      },
+      say: (text) => {
+        if (!this.agent.identity) return offline();
+        this.agent.say(this.room, text);
+        this.log("said", text);
+        return { ok: true, message: "Said." };
+      },
     };
   }
 
