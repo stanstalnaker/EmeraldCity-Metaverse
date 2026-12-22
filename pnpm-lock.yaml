@@ -39,9 +39,18 @@ importers:
         specifier: workspace:*
         version: link:../../packages/world
     devDependencies:
+      '@emerald-city/presence':
+        specifier: workspace:*
+        version: link:../presence
+      '@types/ws':
+        specifier: ^8.18.2
+        version: 8.18.2
       tsx:
         specifier: ^4.19.0
         version: 4.23.15
+      ws:
+        specifier: ^8.22.0
+        version: 8.22.0
 
   apps/beta-gate:
     dependencies:

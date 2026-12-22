@@ -176,6 +176,8 @@ export class CityAgent extends EventEmitter<AgentEvents> {
         return void this.emit("ready", m.self);
       case "roster":
         this.members.set(m.room, new Map(m.members.map((x) => [x.actor.hubId, x.actor])));
+        // Where everyone already is: someone standing still sends no "moved", and must still be findable.
+        for (const x of m.members) if (x.pos && x.actor.hubId !== this.self?.hubId) this.emit("moved", m.room, x.actor.hubId, x.pos);
         return;
       case "joined":
         this.roomMap(m.room).set(m.actor.hubId, m.actor);
@@ -238,3 +240,4 @@ export class CityAgent extends EventEmitter<AgentEvents> {
 export * from "./nav";
 export * from "./trade";
 export * from "./body";
+export * from "./travel";

@@ -219,6 +219,8 @@ export class People {
         if (a && m.pos.local) {
           a.target.set(m.pos.local.x, this.footing(a.actor, m.pos.local.x, m.pos.local.y, m.pos.local.z), m.pos.local.z);
           if (m.pos.heading !== undefined) a.heading = m.pos.heading;
+          // A teleport: appear there, rather than streak across the city.
+          if (Vector3.Distance(a.root.position, a.target) > 60) a.root.position.copyFrom(a.target);
         }
         break;
       }

@@ -3,7 +3,7 @@
  * over his rounds. Zeke is in every world he hosts at once; "world" picks one (default: the first,
  * Emerald City). Walking to a person finds them in whichever world they are.
  */
-import type { AvatarBody, BodyResult, BodyState } from "@emerald-city/agents";
+import { travelVerb, type AvatarBody, type BodyResult, type BodyState } from "@emerald-city/agents";
 import type { ZekeRounds } from "./rounds";
 
 export function zekeBody(o: { rounds: ZekeRounds; say: (room: string, text: string) => void; online: () => boolean }): AvatarBody {
@@ -24,20 +24,22 @@ export function zekeBody(o: { rounds: ZekeRounds; say: (room: string, text: stri
   const offline = (): BodyResult => ({ ok: false, code: "offline", message: "My avatar isn't connected to the city right now." });
   return {
     state,
-    goToPlace(place, world) {
+    goToPlace(place, world, mode = "auto") {
       if (!o.online()) return offline();
       const room = roomFor(world);
-      const label = room ? o.rounds.goToPlace(room, place) : null;
+      const label = room ? o.rounds.goToPlace(room, place, 300, mode) : null;
       if (!label) return { ok: false, code: "no_such_place", message: `There's no place called "${place}" here. Places: ${state(world).places.join(", ")}.` };
-      return { ok: true, message: `Walking to ${label}.`, state: state(world) };
+      const s = state(world);
+      return { ok: true, message: `${s.moving ? travelVerb(s.moving) : "Arrived"} ${s.moving ? "to" : "at"} ${label}.`, state: s };
     },
-    goToPerson(who, world) {
+    goToPerson(who, world, mode = "auto") {
       if (!o.online()) return offline();
       const hubId = typeof who === "number" ? who : o.rounds.findPerson(who);
       if (hubId === null) return { ok: false, code: "not_here", message: `I can't see anyone called ${who} in the worlds right now.` };
-      const room = o.rounds.goToPerson(hubId, world ? roomFor(world) : undefined);
+      const room = o.rounds.goToPerson(hubId, world ? roomFor(world) : undefined, mode);
       if (!room) return { ok: false, code: "not_here", message: "They aren't in any of the worlds right now." };
-      return { ok: true, message: "Walking over to them.", state: state(room) };
+      const s = state(room);
+      return { ok: true, message: s.moving ? `${travelVerb(s.moving)} over to them.` : "I'm with them.", state: s };
     },
     say(text, world) {
       if (!o.online()) return offline();

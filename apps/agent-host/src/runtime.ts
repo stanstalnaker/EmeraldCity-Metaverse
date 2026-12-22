@@ -10,10 +10,10 @@
  * (never pushily) and suggest property to its owner, who always decides.
  */
 import { randomUUID } from "node:crypto";
-import { CityAgent, findByName, findPlace, type AvatarBody, type BodyResult, type BodyState, routeLength, TRADE_INTENTS, TradeDesk, validVen, Walker, type Ledger, type Trade, type TradeIntent } from "@emerald-city/agents";
+import { CityAgent, findByName, findPlace, type AvatarBody, type BodyResult, type BodyState, HOW_TO_MOVE, Journey, sensibleMode, travelVerb, TRADE_INTENTS, TradeDesk, validVen, type TravelRequest, type Ledger, type Trade, type TradeIntent } from "@emerald-city/agents";
 import type { Actor, AgentReplyBody, AgentRequestBody } from "@emerald-city/core";
 import type { Atlas, WorldInfo } from "./atlas";
-import type { Action, Brain, Perception } from "./brain";
+import type { Action, Brain, Perception, Task } from "./brain";
 import { CityHostError, type Approval, type Received, type SpendHost } from "./hubid";
 import { HubIdLedger, plainReason, SpendError } from "./ledger";
 
@@ -134,6 +134,9 @@ interface DayStats {
 /** At most this many notes to the owner per hour, so a chatty brain can't flood them. */
 const NOTES_PER_HOUR = 30;
 
+/** Open self-set tasks at a time, so an agent finishes things rather than listing them. */
+const MAX_OPEN_TASKS = 5;
+
 const TICK_MS = 200;
 const ARRIVE_RADIUS = 6;
 
@@ -149,7 +152,13 @@ export class AgentRuntime {
   private x = 0;
   private z = 0;
   private heading = 0;
-  private walker: Walker | null = null;
+  private trip: Journey | null = null;
+  private lift = 0;
+  /** The person it is going to, so it can re-aim if they move on. */
+  private toPerson: { hubId: number; mode: TravelRequest; aimedAt: number } | null = null;
+  /** Tasks it set itself. Kept while it runs; the lasting results go into its memories and reports. */
+  agenda: Task[] = [];
+  private taskSeq = 0;
   private pendingTravel: string | null = null;
   private heard: Perception["heard"] = [];
   private positions = new Map<number, { x: number; z: number }>();
@@ -273,7 +282,7 @@ export class AgentRuntime {
   async status() {
     return {
       hubId: this.def.hubId, name: this.def.name, ownerHubId: this.def.ownerHubId, island: this.island, near: this.nearName,
-      position: this.world ? { x: Math.round(this.x), z: Math.round(this.z) } : null, walking: !!this.walker,
+      position: this.world ? { x: Math.round(this.x), z: Math.round(this.z) } : null, walking: !!this.trip, agenda: this.agenda,
       paused: this.paused, tokensToday: this.tokensToday, tokensPerDay: this.def.tokensPerDay + this.extraTokens,
       ven: await this.deps.ledger.balance(this.def.hubId), ledger: this.deps.ledger.mode,
       instructions: this.def.instructions, goals: this.def.goals ?? "", offer: this.def.offer ?? "", seeking: this.def.seeking ?? "",
@@ -286,13 +295,20 @@ export class AgentRuntime {
 
   private async tick() {
     const t = this.now();
-    if (this.walker) {
-      const p = this.walker.step(TICK_MS / 1000);
+    if (this.trip && this.toPerson) {
+      const at = this.positions.get(this.toPerson.hubId);
+      if (at && Math.hypot(at.x - this.trip.to[0], at.z - this.trip.to[1]) > 8 && t - this.toPerson.aimedAt > 2000) this.headFor(this.toPerson.hubId, this.toPerson.mode);
+    }
+    if (this.trip) {
+      const teleport = this.trip.mode === "teleport";
+      const p = this.trip.step(TICK_MS / 1000);
       this.x = p.x;
       this.z = p.z;
-      this.heading = p.heading;
+      this.lift = p.lift;
+      if (!teleport) this.heading = p.heading;
       if (p.done) {
-        this.walker = null;
+        this.trip = null;
+        this.toPerson = null;
         this.log("moved", `At ${this.nearName ?? "the destination"}`);
         if (this.pendingTravel) {
           const dest = this.pendingTravel;
@@ -308,7 +324,9 @@ export class AgentRuntime {
       this.nextApprovalPoll = t + APPROVAL_POLL_MS;
       void this.pollApprovals();
     }
-    if (t >= this.nextDecision && !this.thinking) await this.think();
+    // On a trip it finishes the trip first (thinking costs Ven, and second thoughts would divert it),
+    // unless someone speaks to it.
+    if (t >= this.nextDecision && !this.thinking && (!this.trip || this.heard.some((h) => h.direct))) await this.think();
   }
 
   /** One decision now (the loop calls this; tests too). */
@@ -480,7 +498,29 @@ export class AgentRuntime {
 
   private async act(a: Action) {
     switch (a.do) {
-      case "go": return this.go(a.place);
+      case "go": return this.go(a.place, a.mode);
+      case "come": {
+        if (!this.headFor(a.to, a.mode ?? "auto")) return this.log("error", `Can't see ${this.nameOf(a.to)} on ${this.islandName}`);
+        return this.log("moved", `${this.trip ? `${travelVerb((this.trip as Journey).mode)} over to` : "With"} ${this.nameOf(a.to)}`);
+      }
+      case "plan": {
+        for (const text of a.tasks) {
+          const open = this.agenda.filter((x) => x.status === "open");
+          if (open.length >= MAX_OPEN_TASKS || this.agenda.some((x) => x.text.toLowerCase() === text.toLowerCase())) continue;
+          this.agenda.push({ id: `t${++this.taskSeq}`, text, status: "open", at: new Date(this.now()).toISOString() });
+          this.log("decided", `New task: ${text}`);
+        }
+        return;
+      }
+      case "done": {
+        const task = this.agenda.find((x) => x.id === a.task && x.status === "open");
+        if (!task) return;
+        Object.assign(task, { status: "done", at: new Date(this.now()).toISOString(), ...(a.result ? { result: a.result } : {}) });
+        this.log("decided", `Done: ${task.text}${a.result ? ` (${a.result})` : ""}`);
+        const done = this.agenda.filter((x) => x.status === "done");
+        this.agenda = [...this.agenda.filter((x) => x.status === "open"), ...done.slice(-20)];
+        return;
+      }
       case "travel": return this.travel(a.island);
       case "say":
         this.agent.say(this.room, a.text);
@@ -551,13 +591,40 @@ export class AgentRuntime {
     }
   }
 
-  private go(q: string) {
+  /** Set off for a person in this world, stopping 3 m short. False if it can't see them. */
+  private headFor(hubId: number, mode: TravelRequest): boolean {
+    const at = this.positions.get(hubId);
+    if (!this.world || !at) return false;
+    const d = Math.hypot(at.x - this.x, at.z - this.z);
+    this.heading = Math.atan2(at.x - this.x, at.z - this.z);
+    this.pendingTravel = null;
+    if (d <= 4) {
+      this.trip = null;
+      this.toPerson = null;
+      this.lift = 0;
+      this.publish();
+      return true;
+    }
+    const k = (d - 3) / d;
+    this.trip = this.journey([this.x + (at.x - this.x) * k, this.z + (at.z - this.z) * k], mode);
+    this.toPerson = { hubId, mode, aimedAt: this.now() };
+    return true;
+  }
+
+  private journey(to: [number, number], mode: TravelRequest): Journey {
+    const streets = this.world?.streets;
+    return new Journey([this.x, this.z], to, sensibleMode(mode, Math.hypot(to[0] - this.x, to[1] - this.z)), (a, b) => (streets ? streets.route(a, b) : [a, b]), this.def.walkSpeed ?? 1.4);
+  }
+
+  private go(q: string, mode: TravelRequest = "auto") {
     if (!this.world) return this.log("error", `No streets on ${this.islandName} yet`);
     const p = findPlace(this.world.places, q);
     if (!p) return this.log("error", `No place called "${q}" on ${this.islandName}`);
-    const route = this.world.streets ? this.world.streets.route([this.x, this.z], [p.x, p.z]) : [[this.x, this.z], [p.x, p.z]] as [number, number][];
-    this.walker = new Walker(route, this.def.walkSpeed ?? 1.4);
-    this.log("moved", `Walking to ${p.label} (${Math.round(routeLength(route))} m)`);
+    // Stand a little apart from others at the same spot, so a gathering looks like one.
+    const a = (this.def.hubId % 12) * (Math.PI / 6), apart = p.kind === "portal" ? 0 : 2.5;
+    this.toPerson = null;
+    this.trip = this.journey([p.x + Math.cos(a) * apart, p.z + Math.sin(a) * apart], mode);
+    this.log("moved", `${travelVerb(this.trip.mode)} to ${p.label} (${this.trip.distance} m)`);
   }
 
   /** Travel: through this world's portal to that island when there is one, otherwise across the archipelago. */
@@ -580,6 +647,9 @@ export class AgentRuntime {
     this.island = slug;
     this.world = this.worldOf(slug);
     this.positions.clear();
+    this.trip = null;
+    this.toPerson = null;
+    this.lift = 0;
     this.placeAt(undefined);
     this.agent.join(this.room);
     this.publish(true);
@@ -830,8 +900,10 @@ export class AgentRuntime {
       seeking: this.def.seeking ?? "",
       directory: (this.deps.directory?.(this) ?? []).slice(0, 20),
       memory: this.memory.slice(0, 20),
-      location: { island: this.islandName, world: this.world?.slug ?? null, near: this.nearName, walking: !!this.walker },
-      places: (this.world?.places ?? []).map((p) => ({ id: p.id, label: p.label, kind: p.kind, distance: Math.round(Math.hypot(p.x - this.x, p.z - this.z)) })).sort((a, b) => a.distance - b.distance).slice(0, 20),
+      location: { island: this.islandName, world: this.world?.slug ?? null, near: this.nearName, walking: !!this.trip, ...(this.trip ? { moving: this.trip.mode, etaSeconds: this.trip.eta } : {}) },
+      howToMove: HOW_TO_MOVE,
+      agenda: [...this.agenda.filter((x) => x.status === "open"), ...this.agenda.filter((x) => x.status === "done").slice(-5)],
+      places: (this.world?.places ?? []).map((p) => ({ id: p.id, label: p.label, kind: p.kind, distance: Math.round(Math.hypot(p.x - this.x, p.z - this.z)) })).sort((a, b) => a.distance - b.distance).slice(0, 40),
       islands: this.deps.atlas.islands.map((i) => ({ slug: i.slug, name: i.name, has3d: !!(i.world && this.deps.atlas.worlds.has(i.world)) })),
       nearby: members
         .map((m) => {
@@ -861,8 +933,11 @@ export class AgentRuntime {
         online: !!this.agent.identity,
         world: this.world?.slug ?? null,
         world_name: this.world ? this.islandName : null,
-        where: this.walker ? "walking" : this.nearName ? `at ${this.nearName}` : this.world ? `on ${this.islandName}` : "not in a 3D world",
-        walking: !!this.walker,
+        where: this.trip ? `${travelVerb(this.trip.mode).toLowerCase()} somewhere` : this.nearName ? `at ${this.nearName}` : this.world ? `on ${this.islandName}` : "not in a 3D world",
+        walking: !!this.trip,
+        ...(this.trip ? { moving: this.trip.mode } : {}),
+        other_worlds: this.deps.atlas.islands.filter((i) => i.world && i.slug !== this.island && this.deps.atlas.worlds.has(i.world)).map((i) => i.name),
+        how_to_move: HOW_TO_MOVE,
         people_here: members.map((m) => (m.kind === "agent" ? `${m.displayName} (AI agent)` : m.displayName)).slice(0, 20),
         places: (this.world?.places ?? []).map((p) => p.label).slice(0, 40),
       };
@@ -870,26 +945,20 @@ export class AgentRuntime {
     const offline = (): BodyResult => ({ ok: false, code: "offline", message: "My avatar isn't connected to the city right now." });
     return {
       state,
-      goToPlace: (place) => {
+      goToPlace: (place, _world, mode = "auto") => {
         if (!this.agent.identity) return offline();
         if (!this.world) return { ok: false, code: "no_world", message: `There are no streets on ${this.islandName} yet.` };
         const p = findPlace(this.world.places, place);
         if (!p) return { ok: false, code: "no_such_place", message: `There's no place called "${place}" here.` };
-        this.go(p.id);
-        return { ok: true, message: `Walking to ${p.label}.`, state: state() };
+        this.go(p.id, mode);
+        return { ok: true, message: `${travelVerb(this.trip?.mode ?? "walk")} to ${p.label}.`, state: state() };
       },
-      goToPerson: (who) => {
+      goToPerson: (who, _world, mode = "auto") => {
         if (!this.agent.identity) return offline();
         const hubId = typeof who === "number" ? who : findByName(this.agent.membersOf(this.room).filter((m) => m.hubId !== this.def.hubId), who)?.hubId ?? -1;
-        const at = this.positions.get(hubId);
-        if (!this.world || !at) return { ok: false, code: "not_here", message: "They aren't in this world right now." };
-        const d = Math.hypot(at.x - this.x, at.z - this.z);
-        const k = d > 3 ? (d - 3) / d : 0;
-        const to: [number, number] = [this.x + (at.x - this.x) * k, this.z + (at.z - this.z) * k];
-        const route = this.world.streets ? this.world.streets.route([this.x, this.z], to) : ([[this.x, this.z], to] as [number, number][]);
-        this.walker = new Walker(route, this.def.walkSpeed ?? 1.4);
-        this.log("moved", `Walking over to ${this.nameOf(hubId)}`);
-        return { ok: true, message: "Walking over to them.", state: state() };
+        if (!this.headFor(hubId, mode)) return { ok: false, code: "not_here", message: "They aren't in this world right now." };
+        this.log("moved", `Going over to ${this.nameOf(hubId)}`);
+        return { ok: true, message: this.trip ? `${travelVerb(this.trip.mode)} over to them.` : "I'm with them.", state: state() };
       },
       say: (text) => {
         if (!this.agent.identity) return offline();
@@ -938,7 +1007,7 @@ export class AgentRuntime {
   private publish(force = false) {
     this.lastMove = this.now();
     if (this.world) {
-      this.agent.move(this.room, { local: { x: this.x, y: this.world.ground(this.x, this.z), z: this.z }, heading: this.heading });
+      this.agent.move(this.room, { local: { x: this.x, y: this.world.ground(this.x, this.z) + this.lift, z: this.z }, heading: this.heading });
     } else if (force) {
       const geo = this.deps.atlas.island(this.island)?.geolink;
       if (geo) this.agent.move("map", { geo: { lng: geo.lng, lat: geo.lat } });
