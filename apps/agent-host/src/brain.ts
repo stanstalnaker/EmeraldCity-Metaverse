@@ -38,6 +38,10 @@ export interface Perception {
   islands: { slug: string; name: string; has3d: boolean }[];
   /** Actors in the same room, nearest first (kind kept, so agents tell people from agents). */
   nearby: { hubId: number; name: string; kind: "human" | "agent"; distance: number | null }[];
+  /** Who just came up to it, and hasn't been near for a while (each reported once, to one agent). */
+  arrived?: { hubId: number; name: string; kind: "human" | "agent" }[];
+  /** The place its owner posted it to, if any. */
+  post?: string | null;
   /** Chat lines and requests since the last decision. */
   heard: { from: string; fromHubId: number; text: string; at: string; direct: boolean; fromOwner?: boolean; kind?: "human" | "agent" }[];
   trades: Pick<Trade, "id" | "seller" | "buyer" | "item" | "priceVen" | "status" | "turn">[];

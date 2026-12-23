@@ -27,6 +27,7 @@ import { devResolver, hubIdRemoteResolver } from "@emerald-city/hubid-client/ide
 import { devOwners, hubIdOwners, startApi } from "./api";
 import { HubIdCityHost, type SpendHost } from "./hubid";
 import { HubIdLedger } from "./ledger";
+import { Greeters } from "./greeters";
 import { Supervisor } from "./supervisor";
 
 type FileDef = AgentDef & { openingVen?: number; script?: Action[]; rules?: { floorVen?: number; ceilingVen?: number; loop?: boolean } };
@@ -42,6 +43,7 @@ if (useZeke && !(zekeUrl && zekeToken)) throw new Error("BRAIN=zeke needs ZEKE_A
 
 const runtimes = new Map<number, AgentRuntime>();
 let supervisor: Supervisor | null = null;
+const greeters = new Greeters();
 const launch = (d: FileDef, real?: { ledger: Ledger; spend: SpendHost; listings: () => Promise<ListingView[]> }) => {
   const brain: Brain = useZeke ? new ZekeBrain(zekeUrl!, zekeToken!) : new ScriptBrain(d.script ?? [], d.rules);
   return new AgentRuntime(d, {
@@ -54,6 +56,7 @@ const launch = (d: FileDef, real?: { ledger: Ledger; spend: SpendHost; listings:
     zekeTreasury: Number(process.env.ZEKE_TREASURY_HUBID ?? 39),
     directory: (self) => supervisor?.directory(self) ?? [],
     notes: supervisor?.notes,
+    greeters,
   }).start();
 };
 for (const d of defs) runtimes.set(d.hubId, launch(d));
