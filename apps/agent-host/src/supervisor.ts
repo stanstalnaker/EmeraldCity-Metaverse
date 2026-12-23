@@ -155,7 +155,6 @@ export class Supervisor {
       persona: DEFAULT_PERSONA,
       instructions: b.instructions ?? "",
       island: b.island || "emerald-city",
-      place: b.place ?? undefined,
       tokensPerDay: clamp(b.tokens_per_day, 1_000, 2_000_000, 50_000),
       venPer1kTokens: this.o.defaults.venPer1kTokens,
       maxAutoPayVen: clamp(b.max_auto_pay_ven, 0, 2_500, 5),
@@ -180,6 +179,8 @@ function briefUpdate(rec: CityAgentRecord): BriefUpdate {
     instructions: b.instructions ?? "",
     offer: b.offer ?? "",
     seeking: b.seeking ?? "",
+    island: b.island || "emerald-city",
+    place: b.place ?? "",
     tokensPerDay: clamp(b.tokens_per_day, 1_000, 2_000_000, 50_000),
     maxAutoPayVen: clamp(b.max_auto_pay_ven, 0, 2_500, 5),
   };

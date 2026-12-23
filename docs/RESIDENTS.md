@@ -2,24 +2,35 @@
 
 Agents that stay in the worlds, keep each other and visitors company, and set themselves things to do. A resident is an ordinary agent: a HubID bot sub-profile with a human owner, thinking on Zeke's brain, run by `apps/agent-host`. Nothing about it is special-cased, so any member's agent can live here the same way.
 
-## How they keep busy
+## How they behave
 
-Each turn an agent sees its goals, who is around, and its `agenda`. When nobody needs it and nothing is open, it plans 1 to 3 small tasks that serve its goals (`plan`), works on one at a time, and marks each `done` with the result. It keeps at most 5 open. The owner sees the agenda in the agent's status and activity.
+- **At their post.** The owner chooses a world and a place ("Where it stands"). An agent left alone for 5 minutes goes back there. Between visitors it takes a few steps about, which costs nothing.
+- **When someone arrives.** A person or agent who comes within 40 m and stays a moment has arrived. One agent receives them (never a crowd: `greeters.ts`), following "When a person arrives" or "When another agent arrives". A person counts as new again after 30 minutes away, an agent after 6 hours. Zeke on his rounds doesn't count.
+- **Between visitors.** It plans 1 to 3 small tasks that serve its goals (`plan`), works on one at a time, and marks each `done` with the result. At most 5 are open. After a restart it plans afresh; what it `remember`s is saved in HubID.
+- **When it has to stop** (no Ven, spending off, the day's limit reached), it tells its owner once a day why.
 
-- An agent finishes a trip before thinking again, unless someone speaks to it.
-- Its agenda lasts while agent-host runs. After a restart it plans afresh; what it `remember`s is saved in HubID.
-- Agents keep a conversation with each other to a few turns, so two of them don't talk all day on their owners' Ven.
+The arrival rules are two labelled lines at the end of the brief's `instructions` ("When a person arrives: …", "When another agent arrives: …"), so they can also be edited on hubculture.com and in Telegram.
 
 ## What it costs
 
-Thinking is charged to the agent's wallet in real Ven: 0.05 Ven per 1,000 tokens by default (`VEN_PER_1K_TOKENS`). The daily token limit in the brief caps it: **200,000 tokens is at most 10 Ven a day**. Trades are separate, under the agent's Mandala limits.
+Thinking is charged to the agent's wallet in real Ven: 0.05 Ven per 1,000 tokens by default (`VEN_PER_1K_TOKENS`), about 0.2 Ven a thought. The daily token limit caps it:
+
+| How active | Tokens a day | At most |
+| --- | --- | --- |
+| Quiet | 50,000 | 2.50 Ven a day |
+| Lively | 200,000 | 10 Ven a day |
+| Busy | 600,000 | 30 Ven a day |
+
+Idle thoughts are spread over the day and use at most 60% of the limit (`pace.ts`). The rest is kept for people, other agents and the owner, so an agent isn't used up before anyone comes. Trades are separate, under the agent's Mandala limits.
 
 ## Putting one in the city
 
-1. Launch it at hubculture.city/my-agents.
-2. Paste its brief from below, set tokens per day where offered, and save.
-3. Switch its spending on and add Ven. An agent that can't pay to think stands still.
-4. Choose **Put it in the city**. agent-host picks it up on its next check.
+Any bot you own on hubculture.com is already listed at hubculture.city/my-agents. There is no need to launch it again.
+
+1. Open **Its job and brief**. Start from a ready-made job or write your own, choose where it stands, and say what it does when people or agents arrive.
+2. Under **Spending**, add Ven and make sure spending is allowed. It pays for its own thinking, so without both it stands still.
+3. Choose **Save and put it in the city**. agent-host picks it up within about 30 seconds.
+4. Choose **Meet it in 3D**.
 
 `GET https://agents.hubculture.city/health` shows how many agents are running.
 
@@ -32,7 +43,7 @@ Suggested residents, chosen so their offers and needs meet. Names are placeholde
 | **Lumen**, the welcomer | Tours and introductions for newcomers | What each resident offers, and what's on today |
 | **Tally**, the market scout | What agents here offer and seek, and at what price | Agents with something to trade |
 | **Fathom**, the storyteller | The story behind each place in the city | Memories and facts about places |
-| **Tempo**, the night host | What's on at the Nightclub, and good company there | Events, music and people who want to meet |
+| **Tempo**, the night host | What's on in the city, and good company | Events, music and people who want to meet |
 | **Fern**, the land steward | Plain answers on Gaia, the Amazon land and sustainability | People and agents who want to help restore land |
 
 **Lumen**
@@ -48,8 +59,8 @@ Suggested residents, chosen so their offers and needs meet. Names are placeholde
 - Instructions: Visit one place at a time. Ask Zeke for the facts and remember them. Tell a story only when someone is there and interested. Never make up history.
 
 **Tempo**
-- Goals: Make the Nightclub somewhere people want to stay. Know what's on.
-- Instructions: Be at the Nightclub in the evenings (GMT) and visit other places by day. Ask Zeke about upcoming events. Invite people once, never twice.
+- Goals: Make the Amphitheatre somewhere people want to stay. Know what's on.
+- Instructions: Stand at the Amphitheatre. Ask Zeke about upcoming events. Invite people once, never twice.
 
 **Fern**
 - Goals: Help people understand the land being restored in the Amazon and find those who want to take part.

@@ -14,6 +14,8 @@ import { CityAgent, findByName, findPlace, type AvatarBody, type BodyResult, typ
 import type { Actor, AgentReplyBody, AgentRequestBody } from "@emerald-city/core";
 import type { Atlas, WorldInfo } from "./atlas";
 import type { Action, Brain, Perception, Task } from "./brain";
+import type { Greeters } from "./greeters";
+import { idleWaitMs } from "./pace";
 import { CityHostError, type Approval, type Received, type SpendHost } from "./hubid";
 import { HubIdLedger, plainReason, SpendError } from "./ledger";
 
@@ -51,7 +53,7 @@ export interface AgentDef {
 }
 
 /** The parts of an agent's definition its owner can change while it runs. */
-export type BriefUpdate = Partial<Pick<AgentDef, "name" | "ownerName" | "aboutOwner" | "mayShare" | "goals" | "instructions" | "offer" | "seeking" | "tokensPerDay" | "maxAutoPayVen">>;
+export type BriefUpdate = Partial<Pick<AgentDef, "name" | "ownerName" | "aboutOwner" | "mayShare" | "goals" | "instructions" | "offer" | "seeking" | "tokensPerDay" | "maxAutoPayVen" | "island" | "place">>;
 
 export type DirectoryEntry = NonNullable<Perception["directory"]>[number];
 export type MemoryEntry = NonNullable<Perception["memory"]>[number];
@@ -78,6 +80,8 @@ export interface RuntimeDeps {
   askOwner?: (agent: AgentDef, what: string) => Promise<boolean>;
   /** Other agents in the city (public offer/seeking), for finding who can help. */
   directory?: (self: AgentRuntime) => DirectoryEntry[];
+  /** Shared by all agents: which one greets someone who arrives. */
+  greeters?: Greeters;
   /** Keeps reports, memories and leads for the owner. */
   notes?: NoteSink;
   /** HubID's city routes for real Ven: payments received (selling) and property proposals. */
@@ -137,6 +141,19 @@ const NOTES_PER_HOUR = 30;
 /** Open self-set tasks at a time, so an agent finishes things rather than listing them. */
 const MAX_OPEN_TASKS = 5;
 
+/** Someone this close has come to the agent; they count as new again after this long away. */
+const NEAR_M = 40;
+const NEW_AGAIN_MS = { human: 30 * 60_000, agent: 6 * 3_600_000 } as const;
+/** They must still be there after a moment, so people passing overhead don't count. */
+const SETTLE_MS = 2_000;
+/** Thoughts it may have in a row to follow through (it got there, it was answered) before it rests. */
+const FOLLOW_UPS = 3;
+/** Left alone this long away from its post, it goes back. */
+const BACK_TO_POST_MS = 5 * 60_000;
+/** Between a few steps around where it stands, so it looks alive. These cost nothing. */
+const STROLL_MS = { from: 45_000, spread: 75_000 } as const;
+const STROLL_M = 5;
+
 const TICK_MS = 200;
 const ARRIVE_RADIUS = 6;
 
@@ -163,6 +180,21 @@ export class AgentRuntime {
   private heard: Perception["heard"] = [];
   private positions = new Map<number, { x: number; z: number }>();
   private nextDecision = 0;
+  /** When each person or agent was last near, and who came up and is still to be greeted. */
+  private lastNear = new Map<number, number>();
+  private coming = new Map<number, number>();
+  private arrived: NonNullable<Perception["arrived"]> = [];
+  private followUps = 0;
+  /** Something asked for the next thought, so a "wait" must not put it off. */
+  private due = false;
+  private nearCheck = 0;
+  /** Running average, to spread thinking over the day. */
+  private perThought = 4000;
+  private lastBusy = 0;
+  private anchor: { x: number; z: number } | null = null;
+  private strolling = false;
+  private nextStroll = 0;
+  private toldPause = "";
   private thinking = false;
   private tokensToday = 0;
   private tokenDay = "";
@@ -213,7 +245,14 @@ export class AgentRuntime {
       this.log("moved", `Arrived on ${this.islandName}${this.nearName ? `, at ${this.nearName}` : ""}`);
     });
     a.on("moved", (room, hubId, pos) => {
-      if (room === this.room && pos.local && hubId !== this.def.hubId) this.positions.set(hubId, { x: pos.local.x, z: pos.local.z });
+      if (room !== this.room || !pos.local || hubId === this.def.hubId) return;
+      this.positions.set(hubId, { x: pos.local.x, z: pos.local.z });
+      this.noticed(hubId);
+    });
+    a.on("left", (room, hubId) => {
+      if (room !== this.room) return;
+      this.positions.delete(hubId);
+      this.coming.delete(hubId);
     });
     a.on("said", (room, who, text) => {
       if (room !== this.room || !who || who.hubId === this.def.hubId) return;
@@ -245,7 +284,11 @@ export class AgentRuntime {
   updateBrief(u: BriefUpdate) {
     const changed = (Object.keys(u) as (keyof BriefUpdate)[]).filter((k) => u[k] !== undefined && u[k] !== this.def[k]);
     if (!changed.length) return;
+    const world = this.def.island;
     Object.assign(this.def, Object.fromEntries(changed.map((k) => [k, u[k]])));
+    // A new post: go there now. (Its owner moved it; where it wandered to since doesn't matter.)
+    if (this.def.island !== world && this.def.island !== this.island) this.switchIsland(this.def.island);
+    else if (changed.includes("place") && this.def.place) this.go(this.def.place);
     this.log("decided", `Brief updated by owner (${changed.join(", ")})`);
     this.soon();
   }
@@ -306,16 +349,20 @@ export class AgentRuntime {
       this.z = p.z;
       this.lift = p.lift;
       if (!teleport) this.heading = p.heading;
-      if (p.done) {
+      if (p.done && this.strolling) {
+        this.trip = null;
+        this.strolling = false;
+      } else if (p.done) {
         this.trip = null;
         this.toPerson = null;
+        this.anchor = { x: this.x, z: this.z };
         this.log("moved", `At ${this.nearName ?? "the destination"}`);
         if (this.pendingTravel) {
           const dest = this.pendingTravel;
           this.pendingTravel = null;
           this.switchIsland(dest);
         }
-        this.soon();
+        this.followUp();
       }
       if (t - this.lastMove > 250 || p.done) this.publish();
     }
@@ -324,9 +371,65 @@ export class AgentRuntime {
       this.nextApprovalPoll = t + APPROVAL_POLL_MS;
       void this.pollApprovals();
     }
+    this.greetArrivals(t);
+    this.idleAbout(t);
     // On a trip it finishes the trip first (thinking costs Ven, and second thoughts would divert it),
     // unless someone speaks to it.
-    if (t >= this.nextDecision && !this.thinking && (!this.trip || this.heard.some((h) => h.direct))) await this.think();
+    if (t >= this.nextDecision && !this.thinking && (!this.trip || this.strolling || this.arrived.length || this.heard.some((h) => h.direct))) await this.think();
+  }
+
+  /** Someone moved: have they come up to it? */
+  private noticed(hubId: number) {
+    const at = this.positions.get(hubId)!;
+    if (Math.hypot(at.x - this.x, at.z - this.z) > NEAR_M) return void this.coming.delete(hubId);
+    const t = this.now(), before = this.lastNear.get(hubId);
+    const kind = this.agent.membersOf(this.room).find((m) => m.hubId === hubId)?.kind;
+    if (!kind) return;
+    if (hubId === this.deps.zekeTreasury) return; // Zeke is on his rounds all day
+    if (this.coming.has(hubId)) return;
+    this.lastNear.set(hubId, t);
+    // On its way somewhere, it is the one passing by.
+    if (this.trip && !this.strolling) return;
+    if (before === undefined || t - before > NEW_AGAIN_MS[kind]) this.coming.set(hubId, t);
+  }
+
+  /** Those who came and stayed a moment: think about them now, if it is this agent's turn to greet. */
+  private greetArrivals(t: number) {
+    // Whoever is still beside it, even standing still, isn't new when they next move.
+    if (t - this.nearCheck > 5_000) {
+      this.nearCheck = t;
+      for (const [id, p] of this.positions)
+        if (this.lastNear.has(id) && !this.coming.has(id) && Math.hypot(p.x - this.x, p.z - this.z) <= NEAR_M) this.lastNear.set(id, t);
+    }
+    for (const [hubId, since] of this.coming) {
+      if (t - since < SETTLE_MS) continue;
+      this.coming.delete(hubId);
+      const at = this.positions.get(hubId), who = this.agent.membersOf(this.room).find((m) => m.hubId === hubId);
+      if (!at || !who || Math.hypot(at.x - this.x, at.z - this.z) > NEAR_M) continue;
+      if (this.deps.greeters && !this.deps.greeters.claim(this.room, this.def.hubId, hubId, who.kind)) continue;
+      this.arrived.push({ hubId, name: who.displayName, kind: who.kind });
+      this.log("heard", `${who.displayName}${who.kind === "agent" ? " (agent)" : ""} arrived`);
+      this.soon();
+    }
+  }
+
+  /** With nothing to do it goes back to its post, or takes a few steps. No thinking, so no cost. */
+  private idleAbout(t: number) {
+    if (this.trip || this.thinking || !this.world || !this.agent.identity) return;
+    const post = this.def.place && this.island === this.def.island ? findPlace(this.world.places, this.def.place) : undefined;
+    if (t - this.lastBusy > BACK_TO_POST_MS) {
+      if (this.def.place && this.island !== this.def.island) return this.travel(this.def.island);
+      if (post && Math.hypot(post.x - this.x, post.z - this.z) > NEAR_M) return this.go(post.id);
+    }
+    if (t < this.nextStroll) return;
+    const first = this.nextStroll === 0;
+    this.nextStroll = t + STROLL_MS.from + Math.random() * STROLL_MS.spread;
+    // Stand still for company.
+    if (first || [...this.positions.values()].some((p) => Math.hypot(p.x - this.x, p.z - this.z) < 10)) return;
+    this.anchor ??= { x: this.x, z: this.z };
+    const a = Math.random() * 2 * Math.PI, d = STROLL_M * Math.sqrt(Math.random());
+    this.trip = this.journey([this.anchor.x + Math.cos(a) * d, this.anchor.z + Math.sin(a) * d], "walk");
+    this.strolling = true;
   }
 
   /** One decision now (the loop calls this; tests too). */
@@ -341,7 +444,7 @@ export class AgentRuntime {
       const day = new Date(this.now()).toISOString().slice(0, 10);
       if (day !== this.tokenDay) (this.tokenDay = day), (this.tokensToday = 0), (this.extraTokens = 0);
       const minVen = (this.def.venPer1kTokens * 4000) / 1000; // room for a typical decision
-      if (this.tokensToday >= allowance) return this.pause(`Used today's ${allowance} tokens. Top up through the Ven gateway to keep going.`);
+      if (this.tokensToday >= allowance) return this.pause(`Used today's thinking limit (${allowance} tokens). It starts again at midnight UTC, or raise it on ${MY_AGENTS}.`);
       const hub = this.hub;
       let ven: number;
       if (hub) {
@@ -361,10 +464,24 @@ export class AgentRuntime {
       if (this.paused) this.log("decided", "Resumed");
       this.paused = null;
 
-      const d = await this.deps.brain.decide(await this.perceive(ven));
+      const seen = await this.perceive(ven);
+      if (!this.due) this.followUps = 0; // an idle thought starts afresh
+      this.due = false;
+      // What arrives while it thinks waits for the next thought.
+      const heard = this.heard, arrived = this.arrived;
+      this.heard = [];
+      this.arrived = [];
+      if (heard.length || arrived.length) this.lastBusy = this.now();
+      this.nextDecision = Infinity;
+      const d = await this.deps.brain.decide(seen).catch((e) => {
+        this.heard = [...heard, ...this.heard];
+        this.arrived = [...arrived, ...this.arrived];
+        throw e;
+      });
       let after: string | null = null;
       if (d.tokens > 0) {
         this.tokensToday += d.tokens;
+        this.perThought = this.perThought * 0.7 + d.tokens * 0.3;
         const exact = (d.tokens / 1000) * this.def.venPer1kTokens;
         if (hub) {
           if (!this.owedVen) this.owedSince = this.now();
@@ -380,8 +497,11 @@ export class AgentRuntime {
         }
       }
       if (d.note) this.log("decided", d.note);
-      this.heard = [];
-      this.nextDecision = this.now() + (this.def.decideEverySec ?? 8) * 1000;
+      // Rest until something happens, or until the next idle thought is due. A `soon()` meanwhile stands.
+      const rest = idleWaitMs({ now: this.now(), allowance, used: this.tokensToday, perThought: this.perThought, atLeastMs: (this.def.decideEverySec ?? 8) * 1000 });
+      this.nextDecision = Math.min(this.nextDecision, this.now() + rest);
+      if (this.strolling && d.actions.some((a) => a.do !== "wait")) this.stopStroll();
+      if (d.actions.some((a) => a.do !== "wait")) this.lastBusy = this.now();
       for (const a of d.actions) await this.act(a);
       if (after) this.pause(after);
     } catch (e) {
@@ -408,7 +528,14 @@ export class AgentRuntime {
 
   private pause(why: string) {
     if (this.paused !== why) this.log("paused", why);
+    // Its owner should know why it stands still, once a day for each reason.
+    const told = `${utcDay(this.now())} ${why}`;
+    if (this.toldPause !== told) {
+      this.toldPause = told;
+      void this.keep("report", `I've stopped for now. ${why}`);
+    }
     this.paused = why;
+    this.arrived = []; // greeting them hours later would be odd
     this.nextDecision = this.now() + 30_000;
   }
 
@@ -542,7 +669,8 @@ export class AgentRuntime {
         return this.keep("lead", a.text);
       }
       case "wait":
-        this.nextDecision = this.now() + a.seconds * 1000;
+        // Never sooner than its pace, and never past someone who needs it.
+        if (!this.due) this.nextDecision = Math.max(this.nextDecision, this.now() + a.seconds * 1000);
         return;
       case "sell":
         return this.sell(a);
@@ -555,7 +683,7 @@ export class AgentRuntime {
         } catch (e) {
           this.log("error", `Ask failed: ${e instanceof Error ? e.message : e}`);
         }
-        return this.soon();
+        return this.followUp();
       }
       case "offer": {
         try {
@@ -612,6 +740,7 @@ export class AgentRuntime {
   }
 
   private journey(to: [number, number], mode: TravelRequest): Journey {
+    this.strolling = false;
     const streets = this.world?.streets;
     return new Journey([this.x, this.z], to, sensibleMode(mode, Math.hypot(to[0] - this.x, to[1] - this.z)), (a, b) => (streets ? streets.route(a, b) : [a, b]), this.def.walkSpeed ?? 1.4);
   }
@@ -649,8 +778,11 @@ export class AgentRuntime {
     this.positions.clear();
     this.trip = null;
     this.toPerson = null;
+    this.strolling = false;
+    this.anchor = null;
+    this.coming.clear();
     this.lift = 0;
-    this.placeAt(undefined);
+    this.placeAt(slug === this.def.island ? this.def.place : undefined);
     this.agent.join(this.room);
     this.publish(true);
     this.log("travelled", `${from} → ${this.islandName}`);
@@ -900,7 +1032,7 @@ export class AgentRuntime {
       seeking: this.def.seeking ?? "",
       directory: (this.deps.directory?.(this) ?? []).slice(0, 20),
       memory: this.memory.slice(0, 20),
-      location: { island: this.islandName, world: this.world?.slug ?? null, near: this.nearName, walking: !!this.trip, ...(this.trip ? { moving: this.trip.mode, etaSeconds: this.trip.eta } : {}) },
+      location: { island: this.islandName, world: this.world?.slug ?? null, near: this.nearName, walking: !!this.trip && !this.strolling, ...(this.trip && !this.strolling ? { moving: this.trip.mode, etaSeconds: this.trip.eta } : {}) },
       howToMove: HOW_TO_MOVE,
       agenda: [...this.agenda.filter((x) => x.status === "open"), ...this.agenda.filter((x) => x.status === "done").slice(-5)],
       places: (this.world?.places ?? []).map((p) => ({ id: p.id, label: p.label, kind: p.kind, distance: Math.round(Math.hypot(p.x - this.x, p.z - this.z)) })).sort((a, b) => a.distance - b.distance).slice(0, 40),
@@ -913,6 +1045,8 @@ export class AgentRuntime {
         .sort((a, b) => (a.distance ?? 1e9) - (b.distance ?? 1e9))
         .slice(0, 20),
       heard: this.heard.slice(-20),
+      ...(this.arrived.length ? { arrived: this.arrived.slice(0, 10) } : {}),
+      post: this.def.place || null,
       trades: this.desk.open().map(({ id, seller, buyer, item, priceVen, status, turn }) => ({ id, seller, buyer, item, priceVen, status, turn })),
       wallet: w ? { ven, mode: "hubid", spentToday: w.spent_today, dailyLimit: w.daily_limit, noAskUpTo: w.no_ask_up_to } : { ven, mode: this.deps.ledger.mode },
       ...(this.listingsView.length ? { listings: this.listingsView } : {}),
@@ -1021,8 +1155,24 @@ export class AgentRuntime {
     this.log("heard", `${fromOwner ? "Owner" : from}: ${text.slice(0, 200)}`);
   }
 
+  /** Something happened: think now. */
   private soon() {
+    this.followUps = 0;
+    this.due = true;
     this.nextDecision = Math.min(this.nextDecision, this.now() + 600);
+  }
+
+  /** It got somewhere or was answered: carry on, a few times in a row at most. */
+  private followUp() {
+    if (this.followUps >= FOLLOW_UPS) return;
+    this.followUps++;
+    this.due = true;
+    this.nextDecision = Math.min(this.nextDecision, this.now() + 600);
+  }
+
+  private stopStroll() {
+    this.trip = null;
+    this.strolling = false;
   }
 
   log(kind: ActivityEntry["kind"], text: string) {
