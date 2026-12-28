@@ -12,7 +12,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { terrainHeight, type WorldManifest } from "@emerald-city/world";
+import { groundHeight, inHeightmap, TileGround, type WorldManifest } from "@emerald-city/world";
 import { buildCity } from "./build";
 import { describeCity } from "./describe";
 import { CitySpecSchema } from "./spec";
@@ -43,8 +43,9 @@ if (cmd === "describe") {
   if (!t) throw new Error(`${worldSlug} has no terrain to build on`);
   const raw = readFileSync(resolve(dataDir, t.heightmap));
   const heights = new Uint16Array(raw.buffer, raw.byteOffset, raw.byteLength / 2);
-  const ground = (x: number, z: number) =>
-    x < t.origin[0] || z < t.origin[2] || x > t.origin[0] + t.size[0] || z > t.origin[2] + t.size[1] ? null : terrainHeight(t, heights, x, z);
+  const fine = t.tiles ? readFileSync(resolve(dataDir, t.tiles.file)) : null;
+  const tiles = t.tiles && fine ? new TileGround(t.tiles, fine.buffer, fine.byteOffset) : null;
+  const ground = (x: number, z: number) => (inHeightmap(t, x, z) || (tiles && tiles.tileAt(x, z) >= 0) ? groundHeight(t, heights, tiles, x, z) : null);
   const center = (flag("center") ?? "0,0").split(",").map(Number) as [number, number];
   // Keep clear of the existing places: spawn/chalet group, portals and water.
   const avoid: [number, number, number][] = [

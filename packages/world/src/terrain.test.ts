@@ -2,14 +2,14 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import bermuda from "../data/bermuda.world.json";
-import { terrainHeight, type WorldManifest } from "./index";
+import { groundHeight, TileGround, terrainHeight, type WorldManifest } from "./index";
 
 const w = bermuda as unknown as WorldManifest;
 const raw = readFileSync(resolve(import.meta.dirname, "../data/bermuda.r16"));
 const heights = new Uint16Array(raw.buffer, raw.byteOffset, raw.byteLength / 2);
 const ground = (x: number, z: number) => terrainHeight(w.terrain!, heights, x, z);
 
-describe("Bermuda terrain (Unity heightmap layout)", () => {
+describe("Ariel Sands terrain", () => {
   it("puts every palm from the Unity scene on the ground", () => {
     const palms = w.trees!.instances;
     expect(palms.length).toBeGreaterThan(40);
@@ -27,6 +27,32 @@ describe("Bermuda terrain (Unity heightmap layout)", () => {
 import davos from "../data/davos.world.json";
 import davosTown from "../data/davos.osm.json";
 import type { OsmTown } from "./index";
+
+describe("Bermuda, the whole island", () => {
+  const bin = readFileSync(resolve(import.meta.dirname, "../data/bermuda.tiles.bin"));
+  const tiles = new TileGround(w.terrain!.tiles!, bin.buffer as ArrayBuffer, bin.byteOffset);
+  const at = (x: number, z: number) => groundHeight(w.terrain!, heights, tiles, x, z)!;
+  const sea = w.environment!.water![0]!.center[1];
+
+  it("goes to Hamilton, Flatts, Devonshire and the beaches, all on dry land", () => {
+    const ids = w.teleports.map((t) => t.id);
+    for (const id of ["hub-ariel-sands", "hamilton", "flatts", "devonshire", "horseshoe", "elbow", "somerset", "dockyard", "st-georges"]) expect(ids).toContain(id);
+    for (const t of w.teleports) {
+      const y = at(t.position.x, t.position.z);
+      expect(y, t.id).toBeGreaterThan(sea + 0.3);
+      expect(Math.abs(y - t.position.y), t.id).toBeLessThan(0.6);
+    }
+  });
+
+  it("joins the fine Ariel Sands ground to the island without a step", () => {
+    const [ox, , oz] = w.terrain!.origin, [sx, sz] = w.terrain!.size;
+    for (let k = 4; k < sx - 4; k += 8)
+      for (const [x, z, dx, dz] of [[ox + k, oz, 0, -0.5], [ox + k, oz + sz, 0, 0.5], [ox, oz + k, -0.5, 0], [ox + sx, oz + k, 0.5, 0]] as const) {
+        const a = at(x - dx, z - dz), b = at(x + dx, z + dz);
+        expect(Math.abs(a - b)).toBeLessThan(1);
+      }
+  });
+});
 
 describe("Davos from OpenStreetMap", () => {
   const town = davosTown as unknown as OsmTown;
@@ -72,6 +98,28 @@ describe("Davos from OpenStreetMap", () => {
         a += p[0] * q[1] - q[0] * p[1];
       }
       expect(a).toBeGreaterThan(0);
+    }
+  });
+
+  it("buries nothing: every roof clears the ground around it, and the pavilions stand level", () => {
+    const bin = readFileSync(resolve(import.meta.dirname, "../data/davos.tiles.bin")), hb = readFileSync(resolve(import.meta.dirname, "../data/davos.r16"));
+    const tiles = new TileGround(world.terrain!.tiles!, bin.buffer as ArrayBuffer, bin.byteOffset);
+    const h = new Uint16Array(hb.buffer, hb.byteOffset, hb.byteLength / 2);
+    const at = (x: number, z: number) => groundHeight(world.terrain!, h, tiles, x, z)!;
+    const buried: number[] = [];
+    let measured = 0;
+    for (const b of town.buildings) {
+      if (!b.m) continue; // raised above their highest corner when built
+      measured++;
+      const top = b.m.o[1] + Math.max(...b.m.r.flatMap((f) => f[0]!.filter((_, i) => i % 3 === 2))) / 10;
+      const g = b.ring.map(([x, z]) => at(x, z)).sort((p, q) => p - q);
+      if (top < g[Math.floor(g.length / 2)]! + 1.5) buried.push(b.id);
+    }
+    expect(measured).toBeGreaterThan(2400);
+    expect(buried).toEqual([]);
+    for (const p of world.pavilions ?? []) {
+      const [x, y, z] = p.position;
+      for (let a = 0; a < 12; a++) expect(Math.abs(at(x + Math.cos(a) * p.size[0] * 0.5, z + Math.sin(a) * p.size[1] * 0.5) - y), p.id).toBeLessThan(0.5);
     }
   });
 });

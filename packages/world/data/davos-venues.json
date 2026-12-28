@@ -1,0 +1,272 @@
+{
+ "note": "Who hosts where in Davos in Annual Meeting week (18-22 January 2027). year 2027: listed for 2027. year 2026: listed for 2026 only, shown until 2027 is announced. Listings change until January: edit this file.",
+ "checked": "2026-12-28",
+ "sources": [
+  "https://davosaccess.com/promenade",
+  "https://davosaccess.com/davos-2027-side-events",
+  "https://thedavoscollective.com/intelligence/the-confirmed-venues-of-davos-2027-where-the-houses-and-summits-have-landed",
+  "https://davossociety.com/wef-side-events/country-houses"
+ ],
+ "venues": [
+  {
+   "name": "Cloudflare Haus",
+   "at": "Promenade 37",
+   "year": 2027
+  },
+  {
+   "name": "Climate Action House",
+   "at": "Promenade 40",
+   "year": 2027
+  },
+  {
+   "name": "TPC House",
+   "at": "Promenade 40",
+   "year": 2027
+  },
+  {
+   "name": "Morosani Posthotel",
+   "at": "Hotel Post Morosani",
+   "year": 2027
+  },
+  {
+   "name": "House of Belgium",
+   "at": "Promenade 45",
+   "year": 2027
+  },
+  {
+   "name": "Morosani Schweizerhof",
+   "at": "Hotel Schweizerhof Morosani",
+   "year": 2027
+  },
+  {
+   "name": "Euronews House",
+   "at": "Hotel Schweizerhof Morosani",
+   "year": 2027
+  },
+  {
+   "name": "Leaders Forum Poland",
+   "at": "Promenade 57",
+   "year": 2027
+  },
+  {
+   "name": "Climate Hub Davos",
+   "at": "Kulturplatz Davos",
+   "year": 2027
+  },
+  {
+   "name": "Ukraine House",
+   "at": "Promenade 59",
+   "year": 2027
+  },
+  {
+   "name": "Databricks",
+   "at": "Promenade 60",
+   "year": 2027
+  },
+  {
+   "name": "Hotel Europe",
+   "at": "The Hotel Europe",
+   "year": 2027
+  },
+  {
+   "name": "Frontiers Science House",
+   "at": "The Hotel Europe",
+   "year": 2027
+  },
+  {
+   "name": "HCLTech Pavilion",
+   "at": "Promenade 66",
+   "year": 2027
+  },
+  {
+   "name": "CNBC House",
+   "at": "Promenade 68",
+   "year": 2027
+  },
+  {
+   "name": "Axios House",
+   "at": "Promenade 69",
+   "year": 2027
+  },
+  {
+   "name": "UK House",
+   "at": "Promenade 72",
+   "year": 2027
+  },
+  {
+   "name": "Tech Mahindra",
+   "at": "Promenade 73",
+   "year": 2027
+  },
+  {
+   "name": "Wipro",
+   "at": "Promenade 74",
+   "year": 2027
+  },
+  {
+   "name": "Automation Anywhere",
+   "at": "Promenade 76",
+   "year": 2027
+  },
+  {
+   "name": "Deloitte Haus",
+   "at": "Promenade 85",
+   "year": 2027
+  },
+  {
+   "name": "Grandhotel Belvédère",
+   "at": "Grandhotel Belvédère",
+   "year": 2027
+  },
+  {
+   "name": "WSJ Journal House",
+   "at": "Grandhotel Belvédère",
+   "year": 2027
+  },
+  {
+   "name": "Infosys",
+   "at": "Promenade 91",
+   "year": 2027
+  },
+  {
+   "name": "Capgemini Pavilion",
+   "at": "Promenade 95",
+   "year": 2027
+  },
+  {
+   "name": "Accenture",
+   "at": "Promenade 100",
+   "year": 2027
+  },
+  {
+   "name": "Kearney Glass House",
+   "at": "Hilton Garden Inn Davos",
+   "year": 2027
+  },
+  {
+   "name": "Hub Culture Davos",
+   "at": "Promenade 107",
+   "year": 2027
+  },
+  {
+   "name": "Handshake Summit",
+   "at": "Promenade 119",
+   "year": 2027
+  },
+  {
+   "name": "Global Food Systems Forum",
+   "at": "Sport Hotel Parsenn",
+   "year": 2027
+  },
+  {
+   "name": "Hotel Seehof",
+   "at": "Hotel Seehof Davos",
+   "year": 2027
+  },
+  {
+   "name": "World Economic Forum · Congress Centre",
+   "at": "Kongresszentrum",
+   "year": 2027
+  },
+  {
+   "name": "Africa Collective House",
+   "at": "Hard Rock Hotel Davos",
+   "year": 2027
+  },
+  {
+   "name": "Hotel Schatzalp",
+   "at": "Berghotel Schatzalp",
+   "year": 2027
+  },
+  {
+   "name": "Hotel National",
+   "at": "Hotel National superior",
+   "year": 2027
+  },
+  {
+   "name": "Herz-Jesu-Kirche",
+   "at": "Herz-Jesu-Kirche",
+   "year": 2027
+  },
+  {
+   "name": "Central Sporthotel",
+   "at": "Central Sporthotel",
+   "year": 2027
+  },
+  {
+   "name": "Kirchner Museum",
+   "at": "Kirchner Museum",
+   "year": 2027
+  },
+  {
+   "name": "AlpenGold Hotel",
+   "at": "AlpenGold Hotel",
+   "year": 2027
+  },
+  {
+   "name": "AMERON Mountain Hotel",
+   "at": "AMERON Mountain Hotel Davos",
+   "year": 2027
+  },
+  {
+   "name": "Polish Business Hub",
+   "at": "Promenade 54",
+   "year": 2026
+  },
+  {
+   "name": "Brazil House",
+   "at": "Promenade 61",
+   "year": 2026
+  },
+  {
+   "name": "Digital Davos",
+   "at": "Promenade 71",
+   "year": 2026
+  },
+  {
+   "name": "The Dome",
+   "at": "Promenade 80",
+   "year": 2026
+  },
+  {
+   "name": "Microsoft · SAP",
+   "at": "Promenade 101",
+   "year": 2026
+  },
+  {
+   "name": "Saudi House",
+   "at": "Promenade 105",
+   "year": 2026
+  },
+  {
+   "name": "PwC",
+   "at": "Promenade 111",
+   "year": 2026
+  },
+  {
+   "name": "Bloomberg House",
+   "at": "Promenade 115a",
+   "year": 2026
+  },
+  {
+   "name": "Google",
+   "at": "Promenade 116",
+   "year": 2026
+  },
+  {
+   "name": "Edelman",
+   "at": "Promenade 121a",
+   "year": 2026
+  },
+  {
+   "name": "Samsung",
+   "at": "Promenade 123",
+   "year": 2026
+  },
+  {
+   "name": "House of Ticino",
+   "at": "Meierhof",
+   "year": 2026
+  }
+ ]
+}

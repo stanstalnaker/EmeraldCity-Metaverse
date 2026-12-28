@@ -27,6 +27,8 @@ export interface MapSetup {
   baseImage?: string;
   ground?: ((x: number, z: number) => number | null) | null;
   waterY?: number | null;
+  /** Who made the map data; shown under the map. */
+  credits?: string;
   town?: OsmTown | null;
   markers: MapMarker[];
   /** Terrain palette: alpine (meadow, rock, snow) or tropical (sand, green, rock). */
@@ -111,7 +113,7 @@ export function setupMap(o: MapSetup) {
     img.src = o.baseImage;
   } else if (o.ground) {
     // Shaded relief: sea and lakes below the water line, meadow to rock to snow above it.
-    const N = 180, cell = SIZE / N;
+    const N = o.waterY != null ? 450 : 225, cell = SIZE / N;
     const hs: number[] = [];
     let lo = Infinity, hi = -Infinity;
     for (let j = 0; j < N; j++)
@@ -237,6 +239,13 @@ export function setupMap(o: MapSetup) {
   // ---- the list beside the map
   const order: MapMarker["kind"][] = ["portal", "pavilion", "stop", "landmark", "property"];
   const listed = [...o.markers].sort((a, z) => order.indexOf(a.kind) - order.indexOf(z.kind));
+  if (o.credits && !document.getElementById("map-credits")) {
+    const p = document.createElement("p");
+    p.id = "map-credits";
+    p.textContent = o.credits;
+    p.style.cssText = "font-size:11px;line-height:1.4;opacity:.65;margin:14px 0 0";
+    $("map-stops").after(p);
+  }
   $("map-stops").innerHTML = listed
     .map((m, i) => `<button data-i="${i}" title="Go to ${esc(m.label)}">${m.icon ? `<img src="${m.icon}" alt="">` : `<i class="map-dot ${m.kind}"></i>`}<span>${esc(m.label)}</span></button>`)
     .join("");

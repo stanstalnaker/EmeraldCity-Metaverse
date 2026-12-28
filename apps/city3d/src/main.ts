@@ -8,13 +8,19 @@
  * ?mood=day|golden|night  time of day (T cycles) · ?intro  replay the arrival flight · ?skip_intro  skip it
  */
 import { Ray, Scene, Tools, UniversalCamera, Vector3, type AbstractMesh } from "@babylonjs/core";
-import type { Portal, ScreenContent, WorldManifest } from "@emerald-city/world";
+import type { Portal, ScreenContent, Venue, WorldManifest } from "@emerald-city/world";
 import { spawnFor } from "@emerald-city/world";
 import davosHeights from "@emerald-city/world/data/davos.r16?url";
 import bermudaHeights from "@emerald-city/world/data/bermuda.r16?url";
 import davosTown from "@emerald-city/world/data/davos.osm.json?url";
+import bermudaTown from "@emerald-city/world/data/bermuda.osm.json?url";
+import davosTiles from "@emerald-city/world/data/davos.tiles.bin?url";
+import bermudaTiles from "@emerald-city/world/data/bermuda.tiles.bin?url";
+import davosVenues from "@emerald-city/world/data/davos-venues.json";
 import { lotAddresses, villaAddresses, type OsmTown } from "@emerald-city/world";
-import { buildTown } from "./town";
+import { buildTown, type Town } from "./town";
+import { buildTiles, type TileMeshes } from "./tiles";
+import { Plants, type Plant, type PlantKind } from "./plants";
 import { buildPavilions, iconInside } from "./pavilions";
 import { buildVillas } from "./villas";
 import { buildLandscape } from "./landscape";
@@ -40,10 +46,10 @@ import { AgentShop } from "./agent-shop";
 import { applyLegacyFixups } from "./legacy-fixups";
 
 const params = new URLSearchParams(location.search);
-const WORLDS: Record<string, { load: () => Promise<{ default: unknown }>; heights?: string; town?: string }> = {
+const WORLDS: Record<string, { load: () => Promise<{ default: unknown }>; heights?: string; town?: string; tiles?: string; venues?: Venue[] }> = {
   "emerald-city": { load: () => import("@emerald-city/world/data/emerald-city.world.json") },
-  davos: { load: () => import("@emerald-city/world/data/davos.world.json"), heights: davosHeights, town: davosTown },
-  bermuda: { load: () => import("@emerald-city/world/data/bermuda.world.json"), heights: bermudaHeights },
+  davos: { load: () => import("@emerald-city/world/data/davos.world.json"), heights: davosHeights, town: davosTown, tiles: davosTiles, venues: davosVenues.venues },
+  bermuda: { load: () => import("@emerald-city/world/data/bermuda.world.json"), heights: bermudaHeights, town: bermudaTown, tiles: bermudaTiles },
 };
 const worldSlug = WORLDS[params.get("world") ?? ""] ? params.get("world")! : "emerald-city";
 let world: WorldManifest;
@@ -122,6 +128,7 @@ async function main() {
     scene.environmentIntensity = 0.7;
   }
   if (world.environment?.style === "alpine") scene.fogColor.set(0.7, 0.8, 0.92);
+  else if (world.terrain && !legacyLook) scene.fogColor.set(0.66, 0.82, 0.93); // sea haze
 
   // Time of day: Day, Golden hour, Emerald night (T, Settings, ?mood=). Remembered on this device.
   const store = (k: string, v?: string) => {
@@ -142,20 +149,51 @@ async function main() {
   let mapTown: OsmTown | null = null;
   // Landscape worlds (Davos, Bermuda): terrain, forest, water, imported shapes and models, portals.
   const landscape = world.terrain || world.primitives?.length || world.portals?.length || world.generated?.length
-    ? await buildLandscape(scene, params.has("lite") ? { ...world, trees: undefined, meshes: [] } : world, WORLDS[worldSlug]!.heights ?? null, unityBase)
+    ? await buildLandscape(scene, params.has("lite") ? { ...world, trees: undefined, meshes: [] } : world, WORLDS[worldSlug]!.heights ?? null, unityBase, WORLDS[worldSlug]!.tiles ?? null)
     : null;
+  // Ground, houses and plants arrive around the viewer: how far depends on the device.
+  let town: Town | null = null, groundTiles: TileMeshes | null = null, plants: Plants | null = null;
+  const reach = q.quality === "low" ? { ground: 0.6, near: 380, far: 2600, tree: 85, trees: 750 } : q.quality === "medium" ? { ground: 1, near: 700, far: 6000, tree: 150, trees: 1300 } : { ground: 1.4, near: 1000, far: 12000, tree: 220, trees: 2000 };
+  /** Everything around a point, built now: before the first frame and before each arrival. */
+  const readyAround = (x: number, z: number) => {
+    groundTiles?.preload(x, z);
+    town?.preload(x, z);
+    plants?.update(x, z);
+  };
   if (landscape) {
     look.adopt(landscape.meshes);
-    // A real town from OpenStreetMap (Davos): buildings, streets, railway and river on the terrain.
+    const ground = (x: number, z: number) => landscape.surfaceAt(x, z) ?? landscape.groundAt(x, z) ?? 0;
+    const tropical = world.terrain?.style === "tropical";
+    const sea = world.environment?.water?.find((w) => w.kind === "ocean")?.center[1] ?? null;
+    const adopt = (m: AbstractMesh[]) => look.adopt(m), release = (m: AbstractMesh[]) => look.release(m);
+    if (landscape.tiles && landscape.groundMaterial) groundTiles = buildTiles(scene, world.terrain!, landscape.tiles, landscape.groundMaterial, sea, reach.ground, adopt, release, landscape.groundAt);
+    if (world.trees && !params.has("lite")) {
+      const kinds: PlantKind[] = tropical ? ["palm", "palmetto", "cedar", "poinciana", "broadleaf", "hibiscus", "oleander", "bougainvillea", "hedge", "agave"] : ["spruce", "larch", "birch", "hedge"];
+      plants = new Plants(scene, kinds, { near: reach.tree, far: tropical ? reach.trees : reach.trees * 2.2 }, adopt);
+      const own = new Map<PlantKind, Plant[]>();
+      world.trees.instances.forEach(([x, y, z, k], i) => {
+        // The valley's woods are spruce with larch among them; Ariel Sands keeps its palms.
+        const kind: PlantKind = tropical ? "palm" : (i * 7919) % 100 < 22 ? "larch" : "spruce";
+        (own.get(kind) ?? own.set(kind, []).get(kind)!).push([x, y, z, tropical ? k * 0.95 : k, (i * 2.399) % 6.283, ((i * 37) % 100) / 100]);
+      });
+      if (tropical) arielGarden(own, ground);
+      plants.set("world", own);
+    }
+    // A real town from OpenStreetMap: buildings, streets, railway and river on the terrain.
     const townUrl = WORLDS[worldSlug]!.town;
     if (world.osm && townUrl && !params.has("notown")) {
-      const town = (await (await fetch(townUrl)).json()) as OsmTown;
-      mapTown = town;
-      const ground = (x: number, z: number) => landscape.surfaceAt(x, z) ?? landscape.groundAt(x, z) ?? 0;
-      const townMeshes = buildTown(scene, town, ground);
-      landscape.meshes.push(...townMeshes);
-      look.adopt(townMeshes);
+      mapTown = (await (await fetch(townUrl)).json()) as OsmTown;
+      town = buildTown(scene, mapTown, ground, {
+        style: tropical ? "tropical" : "alpine", sea, tiles: landscape.tiles, plants, near: reach.near, far: reach.far, planting: tropical ? reach.trees : reach.near,
+        venues: WORLDS[worldSlug]!.venues?.map((v) => (v.year < 2027 ? { ...v, name: `${v.name} (${v.year})` } : v)), adopt, release,
+      });
+      // The houses along the Promenade, as places to go.
+      for (const v of town.venues()) {
+        if (v.venue.year < 2027 || world.teleports.some((t) => Math.hypot(t.position.x - v.x, t.position.z - v.z) < 6 && t.label.includes(v.venue.name))) continue;
+        world.teleports.push({ id: `venue:${v.venue.name}`, label: /^Promenade/.test(v.venue.at) ? `${v.venue.name} · ${v.venue.at}` : v.venue.name, position: { x: v.x, y: ground(v.x, v.z), z: v.z }, rotationY: v.yaw, group: "kiosk" });
+      }
     }
+    readyAround(camera.position.x, camera.position.z);
     // Hub Culture's pavilions (the ICON, the AGENT) on their open ground.
     if (world.pavilions?.length) {
       const ground = (x: number, z: number) => landscape.surfaceAt(x, z) ?? landscape.groundAt(x, z) ?? 0;
@@ -184,6 +222,17 @@ async function main() {
   const wireScreens = (meshes: AbstractMesh[]) => {
     for (const mesh of meshes) if (screens.has(mesh.name)) mesh.isPickable = true;
   };
+
+  // Keep building around the viewer, a few milliseconds at a time.
+  if (town || groundTiles || plants) {
+    let tick = 0;
+    scene.onBeforeRenderObservable.add(() => {
+      const { x, z } = camera.position, slow = q.quality === "low" ? 3 : 6;
+      if (++tick % 3 === 0) groundTiles?.update(x, z, slow * 0.6);
+      else if (tick % 3 === 1) town?.update(x, z, slow);
+      else plants?.update(x, z);
+    });
+  }
 
   const terrainMeshes: AbstractMesh[] = [];
   const streamer = new WorldStreamer(scene, world, modelBase, {
@@ -358,6 +407,7 @@ async function main() {
     mover.setPaused(true);
     await streamer.preload(camera.position);
     if (n !== arrivals) return; // a newer teleport took over
+    readyAround(at.x, at.z);
     const hit = scene.pickWithRay(new Ray(new Vector3(at.x, at.y + 1.2, at.z), Vector3.Down(), 8), (m) => m.checkCollisions && m.isEnabled() && m.name !== "player-body" && !m.name.startsWith("portal-"));
     let x = at.x, z = at.z;
     // Davos: a stop can fall inside an OpenStreetMap building (a station hall, a museum). Step out
@@ -421,7 +471,7 @@ async function main() {
     });
   } else document.getElementById("mood-seg")?.closest(".row")?.remove();
   // Local development: a handle for scripted checks (screenshots from set viewpoints).
-  if (import.meta.env.DEV) Object.assign(window, { __city: { scene, camera, goTo, people: () => people } });
+  if (import.meta.env.DEV) Object.assign(window, { __city: { scene, camera, goTo, people: () => people, ground: (x: number, z: number) => landscape?.surfaceAt(x, z) ?? 0, places: world.teleports } });
   // Services: People, Wallet (Ven), Profile, through the beta gate's member API.
   // On the live site (vr.hubculture.city) they come from hubculture.city/city/api instead (VITE_MEMBER_API).
   const gateUrl = (import.meta.env.VITE_GATE_URL as string | undefined) ?? null;
@@ -493,6 +543,8 @@ async function main() {
     const a = world.defaultSpawn.position;
     const bounds = worldSlug === "emerald-city"
       ? { minX: -1810, maxX: 1810, minZ: -1810, maxZ: 1810 } // the legacy map covers the terrain's square
+      : worldSlug === "bermuda" && t?.tiles
+        ? squareAround(t.tiles)
       : mapTown
         ? { minX: a.x - 900, maxX: a.x + 900, minZ: a.z - 900, maxZ: a.z + 900 }
         : t
@@ -506,6 +558,7 @@ async function main() {
       baseImage: worldSlug === "emerald-city" ? ui("map.png") : undefined,
       ground: landscape ? (x, z) => landscape.surfaceAt(x, z) ?? landscape.groundAt(x, z) : null,
       waterY: ocean ? ocean.center[1] : null,
+      credits: (world as { attribution?: string }).attribution,
       style: world.terrain?.style ?? world.environment?.style as "alpine" | "tropical" | "temperate" | undefined,
       town: mapTown,
       markers,
@@ -803,4 +856,29 @@ function logLine(text: string) {
   el.className = "line system";
   el.textContent = text;
   document.getElementById("chat-log")?.appendChild(el);
+}
+
+/** The square that holds every ground tile, for the map. */
+function squareAround(t: NonNullable<NonNullable<WorldManifest["terrain"]>["tiles"]>) {
+  const side = t.cell * t.n, xs = t.index.map((i) => i[0]), zs = t.index.map((i) => i[1]);
+  const x0 = t.origin[0] + Math.min(...xs) * side, x1 = t.origin[0] + (Math.max(...xs) + 1) * side, z0 = t.origin[1] + Math.min(...zs) * side, z1 = t.origin[1] + (Math.max(...zs) + 1) * side;
+  const half = Math.max(x1 - x0, z1 - z0) / 2, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+  return { minX: cx - half, maxX: cx + half, minZ: cz - half, maxZ: cz + half };
+}
+
+/** Flower beds and shade around the Ariel Sands beach house, clear of the lawn, court and paths. */
+function arielGarden(out: Map<PlantKind, Plant[]>, ground: (x: number, z: number) => number) {
+  const solid = [...(world.meshes ?? []), ...(world.primitives ?? []), ...(world.portals ?? [])].map((p) => p.position);
+  const spawnAt = world.defaultSpawn.position, sea = world.environment!.water![0]!.center[1];
+  let seed = 4217;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const kinds: PlantKind[] = ["hibiscus", "bougainvillea", "oleander", "hibiscus", "agave", "palmetto", "hedge", "poinciana", "cedar"];
+  for (let bed = 0; bed < 95; bed++) {
+    const cx = 8 + rnd() * 240, cz = 60 + rnd() * 188, kind = kinds[Math.floor(rnd() * kinds.length)]!, tree = kind === "poinciana" || kind === "cedar";
+    for (let k = 0; k < (tree ? 1 : 5); k++) {
+      const x = cx + (rnd() - 0.5) * 6, z = cz + (rnd() - 0.5) * 3.5, y = ground(x, z);
+      if (y < sea + 0.8 || Math.hypot(x - spawnAt.x, z - spawnAt.z) < 14 || solid.some((p) => Math.hypot(p[0]! - x, p[2]! - z) < (tree ? 9 : 4.5))) continue;
+      (out.get(kind) ?? out.set(kind, []).get(kind)!).push([x, y, z, 0.8 + rnd() * 0.5, rnd() * 6.283, rnd()]);
+    }
+  }
 }

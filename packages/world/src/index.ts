@@ -467,15 +467,15 @@ export function villaAddresses(world: WorldManifest): Map<string, string> {
   return out;
 }
 
-/** Match venues to buildings by address ("Promenade 95") or name. Returns building id → its venues. */
+/** Match venue addresses ("Promenade 95") or building names to the town's buildings. */
 export function matchVenues(buildings: OsmBuilding[], venues: Venue[]): Map<number, Venue[]> {
   const norm = (t: string) => t.toLowerCase().replace(/\s+/g, " ").trim();
-  const by = new Map<string, number>();
-  for (const b of buildings) for (const k of [b.addr, b.name]) if (k && !by.has(norm(k))) by.set(norm(k), b.id);
+  const by = new Map<string, OsmBuilding>();
+  for (const b of buildings) for (const k of [b.addr, b.name]) if (k && !by.has(norm(k))) by.set(norm(k), b);
   const out = new Map<number, Venue[]>();
   for (const v of venues) {
-    const id = by.get(norm(v.at));
-    if (id !== undefined) out.set(id, [...(out.get(id) ?? []), v]);
+    const b = by.get(norm(v.at));
+    if (b) (out.get(b.id) ?? out.set(b.id, []).get(b.id)!).push(v);
   }
   return out;
 }

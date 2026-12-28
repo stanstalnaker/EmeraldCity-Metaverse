@@ -63,6 +63,12 @@ export class StreetGraph {
     return this.nodes.length;
   }
 
+  /** The street corner or bend nearest a point (the point itself if no street is near). */
+  onStreet(p: XZ): XZ {
+    const n = this.nearest(p);
+    return n ? this.nodes[n.i]! : p;
+  }
+
   nearest(p: XZ): { i: number; d: number } | null {
     let best: { i: number; d: number } | null = null;
     const cx = Math.floor(p[0] / this.cell), cz = Math.floor(p[1] / this.cell);

@@ -611,7 +611,7 @@ function buildAgent(scene: Scene, p: Pavilion, root: TransformNode): Mesh[] {
   return meshes;
 }
 
-/** Placeholder until its design is in: a two-storey lodge, glazed below, dark timber above, entrance on local +x. */
+/** Placeholder until its design is in: a two-storey lodge, glazed below, dark timber above, roof terrace, lounge inside, entrance on local +x. */
 function buildTechlodge(scene: Scene, p: Pavilion, root: TransformNode): Mesh[] {
   const [L, W] = p.size;
   const ground = 3.4, upper = 3.2, meshes: Mesh[] = [];
@@ -622,7 +622,7 @@ function buildTechlodge(scene: Scene, p: Pavilion, root: TransformNode): Mesh[] 
     meshes.push(m);
     return m;
   };
-  const glass = pbr(scene, "lodge-glass", new Color3(0.2, 0.26, 0.3), 0.05, 0.3, 0.78);
+  const glass = pbr(scene, "lodge-glass", new Color3(0.2, 0.26, 0.3), 0.05, 0.3, 0.42);
   glass.backFaceCulling = false;
   const slab = pbr(scene, "lodge-slab", new Color3(0.85, 0.84, 0.8), 0.6);
   const timber = pbr(scene, "lodge-timber", new Color3(1, 1, 1), 0.8);
@@ -660,6 +660,43 @@ function buildTechlodge(scene: Scene, p: Pavilion, root: TransformNode): Mesh[] 
   led.emissiveColor = new Color3(0.0, 0.65, 0.56); // the Emerald City stone
   const line = add(MeshBuilder.CreateBox(`${p.id}-sign`, { width: 0.06, height: 0.5, depth: 4 }, scene), led);
   line.position.set(L / 2 + 0.04, 0.4 + ground + upper - 0.6, 0);
+  // Its name on both long sides and over the door.
+  const plate = new DynamicTexture("lodge-name", { width: 1024, height: 128 }, scene, true), pg = plate.getContext() as CanvasRenderingContext2D;
+  pg.fillStyle = "#14100d";
+  pg.fillRect(0, 0, 1024, 128);
+  pg.fillStyle = "#f4f1e8";
+  pg.font = "600 66px Montserrat, system-ui, sans-serif";
+  pg.textAlign = "center";
+  pg.textBaseline = "middle";
+  pg.fillText("HUB CULTURE  TECHLODGE", 512, 68);
+  plate.update();
+  const name = new StandardMaterial("lodge-name", scene);
+  name.diffuseTexture = plate;
+  name.emissiveTexture = plate;
+  for (const [px, pz, turn] of [[0, W / 2 + 0.1, Math.PI], [0, -W / 2 - 0.1, 0], [L / 2 + 0.1, 0, -Math.PI / 2]] as const) {
+    const s = add(MeshBuilder.CreatePlane(`${p.id}-name`, { width: px ? 5.6 : 8, height: px ? 0.7 : 1 }, scene), name);
+    s.position.set(px, 0.4 + ground + (px ? 0.75 : 0.62), pz);
+    s.rotation.y = turn;
+  }
+  // Inside: warm floor, long tables, a stage wall and rows of pendant lights.
+  const oak = pbr(scene, "lodge-oak", new Color3(0.62, 0.46, 0.3), 0.6), warm = new StandardMaterial("lodge-pendant", scene);
+  warm.disableLighting = true;
+  warm.emissiveColor = new Color3(1, 0.82, 0.55);
+  add(MeshBuilder.CreateBox(`${p.id}-floor`, { width: L - 0.6, height: 0.06, depth: W - 0.6 }, scene), oak).position.y = 0.43;
+  add(MeshBuilder.CreateBox(`${p.id}-stage`, { width: 0.2, height: 2.6, depth: W - 3 }, scene), timber).position.set(-L / 2 + 0.6, 1.8, 0);
+  for (const zz of [-W / 4, W / 4]) {
+    add(MeshBuilder.CreateBox(`${p.id}-table`, { width: L * 0.5, height: 0.08, depth: 1.1 }, scene), oak).position.set(-1, 1.18, zz);
+    for (const s of [-1, 1]) {
+      add(MeshBuilder.CreateBox(`${p.id}-bench`, { width: L * 0.5, height: 0.45, depth: 0.35 }, scene), slab).position.set(-1, 0.68, zz + s * 0.95);
+      add(MeshBuilder.CreateBox(`${p.id}-trestle`, { width: 0.1, height: 0.72, depth: 0.9 }, scene), timber).position.set(-1 + s * L * 0.22, 0.8, zz);
+    }
+    for (let k = -2; k <= 2; k++) add(MeshBuilder.CreateSphere(`${p.id}-pendant`, { diameter: 0.34, segments: 8 }, scene), warm).position.set(-1 + (k * L) / 9, 2.75, zz);
+  }
+  // Roof terrace: a glass rail and planters.
+  const deck = 0.4 + ground + upper + 0.35;
+  for (const [w, d, px, pz] of [[L, 0.05, 0, W / 2], [L, 0.05, 0, -W / 2], [0.05, W, L / 2, 0], [0.05, W, -L / 2, 0]] as const)
+    add(MeshBuilder.CreateBox(`${p.id}-rail`, { width: w, height: 1, depth: d }, scene), glass).position.set(px, deck + 0.5, pz);
+  for (const s of [-1, 1]) add(MeshBuilder.CreateBox(`${p.id}-planter`, { width: 1, height: 0.6, depth: 1 }, scene), timber).position.set(L / 2 + 1, 0.3, s * (W / 2 - 1.2));
   return meshes;
 }
 

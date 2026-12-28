@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { archetypeOf } from "./town";
 import davos from "@emerald-city/world/data/davos.osm.json";
+import venues from "@emerald-city/world/data/davos-venues.json";
+import { matchVenues, type OsmBuilding } from "@emerald-city/world";
 
 const b = (h: number, roof: "flat" | "pitched", extra: { kind?: "church"; hub?: string } = {}) => ({ id: 1, h, roof, ...extra });
 
@@ -28,5 +30,10 @@ describe("Davos building types", () => {
     expect(counts.get("shed") ?? 0).toBeGreaterThan(5);
     expect(counts.get("church") ?? 0).toBeGreaterThan(5);
     expect(Math.max(...counts.values()) / town.buildings.length).toBeLessThan(0.6);
+  });
+
+  it("finds a real building for every venue on the list", () => {
+    const hosts = matchVenues((davos as unknown as { buildings: OsmBuilding[] }).buildings, venues.venues);
+    expect([...hosts.values()].flat()).toHaveLength(venues.venues.length);
   });
 });
