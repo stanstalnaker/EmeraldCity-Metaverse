@@ -422,7 +422,7 @@ export interface OsmBuilding {
 
 /**
  * A Hub Culture pavilion: the ICON (timber, on stilts), its sibling the AGENT (glass, LED band), or
- * the Techlodge (placeholder lodge until its design is in).
+ * the Techlodge (timber hall on posts, from the architect's plans).
  */
 export interface Pavilion {
   id: string;

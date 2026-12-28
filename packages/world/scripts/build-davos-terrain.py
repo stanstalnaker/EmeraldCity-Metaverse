@@ -355,6 +355,8 @@ def main():
     turn = np.linspace(0, 2 * math.pi, 24, endpoint=False)
     for p in world["pavilions"]:
         x, _, z = p["position"]
+        if p["kind"] == "techlodge":  # stands on posts on its own slope, as drawn
+            continue
         pad(x, z, p["size"][0] / 2 + 4, p["size"][1] / 2 + 4, p["rotationY"], float(np.mean(dem(x + np.cos(turn) * 7, z + np.sin(turn) * 7))), 11)
     ucx, ucz = (ub[0] + ub[2]) / 2, (ub[1] + ub[3]) / 2
     chalet_y = float(dem([ucx], [ucz])[0])
@@ -471,9 +473,9 @@ def main():
     ring = lake.simplify(6).exterior.coords[:-1]
     world["environment"]["water"] = [{"kind": "lake", "center": [round(c.x, 1), round(level, 2), round(c.y, 1)], "radius": round(math.sqrt(lake.area / math.pi)), "ring": [[round(x, 1), round(z, 1)] for x, z in ring]}]
     for t in world["teleports"]:
-        if t["id"] == "hub-techlodge":  # arrive on the Promenade with the whole house in view
-            t["position"].update(x=lodge[0] + 37, z=lodge[2] - 27)
-            t["rotationY"] = round(math.atan2(-37, 27), 3)
+        if t["id"] == "hub-techlodge":  # arrive across Scalettastrasse, with the stairs and the entrance in view
+            t["position"].update(x=lodge[0] - 29, z=lodge[2] + 2)
+            t["rotationY"] = round(math.atan2(29, -5), 3)
         if t["id"] == "lake":  # on the shore nearest the town, looking over the water
             bx, bz = min(ring, key=lambda p: math.hypot(*p))
             d = math.dist((bx, bz), (c.x, c.y))
@@ -499,6 +501,10 @@ def main():
             trees.append([round(x, 1), round(y, 1), round(z, 1), round(float(rnd.uniform(0.85, 1.75)), 2)])
         if len(trees) >= 36000:
             break
+    # The tall spruces on the Techlodge's lawn, towards the Promenade, from its plans.
+    for dx, dz, k in ((5.8, -11.2, 0.62), (-1.4, -11.4, 0.8), (-3.8, -11.2, 0.6), (-14.2, -10.6, 0.68), (-17, -11.6, 0.66)):
+        x, z = lodge[0] + dx, lodge[2] + dz
+        trees.append([round(x, 1), round(ground(x, z), 1), round(z, 1), k])
     world["trees"] = {"kind": "conifer", "instances": trees}
     json.dump(world, open(DATA + "davos.world.json", "w"), separators=(",", ":"), ensure_ascii=False)
 

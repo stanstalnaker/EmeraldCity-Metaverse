@@ -106,7 +106,7 @@ describe("Davos from OpenStreetMap", () => {
     }
   });
 
-  it("buries nothing: every roof clears the ground around it, and the pavilions stand level", () => {
+  it("buries nothing: every roof clears the ground around it, and no pavilion meets the hill", () => {
     const bin = readFileSync(resolve(import.meta.dirname, "../data/davos.tiles.bin")), hb = readFileSync(resolve(import.meta.dirname, "../data/davos.r16"));
     const tiles = new TileGround(world.terrain!.tiles!, gunzipSync(bin));
     const h = new Uint16Array(hb.buffer, hb.byteOffset, hb.byteLength / 2);
@@ -124,6 +124,12 @@ describe("Davos from OpenStreetMap", () => {
     expect(buried).toEqual([]);
     for (const p of world.pavilions ?? []) {
       const [x, y, z] = p.position;
+      if (p.kind === "techlodge") {
+        // On posts over its own slope: the floor is 2 m above our ground at the south wall, its beams 0.27 m deep.
+        const beams = at(x, z - p.size[1] / 2) + 2 - 0.27;
+        for (let i = -5; i <= 5; i++) for (let j = -5; j <= 5; j++) expect(at(x + (i / 10) * p.size[0], z + (j / 10) * p.size[1]), p.id).toBeLessThan(beams);
+        continue;
+      }
       for (let a = 0; a < 12; a++) expect(Math.abs(at(x + Math.cos(a) * p.size[0] * 0.5, z + Math.sin(a) * p.size[1] * 0.5) - y), p.id).toBeLessThan(0.5);
     }
   });
