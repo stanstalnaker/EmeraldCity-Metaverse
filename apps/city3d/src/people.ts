@@ -51,6 +51,8 @@ interface Avatar {
   /** False until we hear where they are (they just arrived, or their tab is in the background): not drawn yet. */
   placed: boolean;
   bubble?: { mesh: Mesh; until: number };
+  /** We are standing in them, so they are not drawn. */
+  inside?: boolean;
   audio?: { panner: PannerNode };
 }
 
@@ -343,6 +345,12 @@ export class People {
     for (const a of this.avatars.values()) {
       Vector3.LerpToRef(a.root.position, a.target, k, a.root.position);
       a.root.rotation.y = Scalar.LerpAngle(a.root.rotation.y, a.heading, k);
+      // Everyone arrives at the same spot: don't draw someone we are standing inside.
+      const inside = Math.hypot(a.root.position.x - p.x, a.root.position.z - p.z) < 0.7 && Math.abs(a.root.position.y + 1.7 - p.y) < 2;
+      if (inside !== !!a.inside) {
+        a.inside = inside;
+        for (const m of a.root.getChildMeshes()) m.visibility = inside ? 0 : 1;
+      }
       if (a.bubble && now > a.bubble.until) {
         a.bubble.mesh.dispose(false, true);
         a.bubble = undefined;

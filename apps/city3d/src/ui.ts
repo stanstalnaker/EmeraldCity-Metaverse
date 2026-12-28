@@ -79,6 +79,12 @@ export function setupUi(o: {
 
   // Go to: places in this world, grouped.
   const list = $("goto-list");
+  const search = $<HTMLInputElement>("goto-search");
+  search.oninput = () => {
+    const q = search.value.trim().toLowerCase();
+    list.querySelectorAll<HTMLElement>("button").forEach((b) => (b.hidden = !!q && !b.textContent!.toLowerCase().includes(q)));
+  };
+  search.addEventListener("keydown", (e) => e.stopPropagation());
   if (!o.places.length) $("goto-btn").style.display = "none";
   list.innerHTML = o.places.map((p, i) => `<button data-i="${i}"><span>${escapeHtml(p.label)}</span><small>${escapeHtml(p.group)}</small></button>`).join("");
   list.onclick = (e) => {

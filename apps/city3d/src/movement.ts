@@ -26,6 +26,8 @@ export interface Mover {
   goTo(point: Vector3): void;
   /** Stick input from an on-screen joystick: x = right, y = forward, each -1..1. */
   setStick(x: number, y: number): void;
+  /** Rise (1) or sink (-1) while flying, from on-screen buttons; 0 stops. */
+  setLift(y: number): void;
   /** After a teleport: put the body under the camera and stop. */
   sync(): void;
   /** Hand the camera to something else (the arrival flight): no walking, gravity or onMove. */
@@ -34,6 +36,8 @@ export interface Mover {
 
 export const SPEED = { walk: 5, run: 12, fly: 28, flyFast: 90, turn: 1.9, jump: 5.6, gravity: 22, glide: 9 };
 export const EYE = 1.7;
+/** The stick pushed this far (of 1) runs, or flies fast. */
+const STICK_RUN = 0.97;
 const STEP = 0.45;
 const RADIUS = 0.45;
 /** Lowest the feet may go in a world without a heightmap (the city's streets are at about 0). */
@@ -78,6 +82,7 @@ export function setupMovement(
   let paused = false;
   let lastProgress = 0;
   const stick = { x: 0, y: 0 };
+  let lift = 0;
 
   window.addEventListener("keydown", (e) => {
     if (typing(e) || e.metaKey || e.ctrlKey) return;
@@ -135,7 +140,7 @@ export function setupMovement(
     let fwd = k("KeyW") + k("ArrowUp") - k("KeyS") - k("ArrowDown") + stick.y;
     let side = k("KeyD") - k("KeyA") + stick.x;
     camera.rotation.y += (k("ArrowRight") - k("ArrowLeft")) * SPEED.turn * dt;
-    const fast = down.has("ShiftLeft") || down.has("ShiftRight");
+    const fast = down.has("ShiftLeft") || down.has("ShiftRight") || Math.hypot(stick.x, stick.y) > STICK_RUN;
     let speed = flying ? (fast ? SPEED.flyFast : SPEED.fly) : fast ? SPEED.run : SPEED.walk;
 
     // Walk-to: face the target and go, until close, stuck or out of time.
@@ -162,7 +167,7 @@ export function setupMovement(
     const want = f.scale(fwd).addInPlace(r.scale(side));
     if (want.lengthSquared() > 1) want.normalize();
     want.scaleInPlace(speed);
-    if (flying) want.y += (k("Space") - k("KeyC")) * speed * 0.6;
+    if (flying) want.y += (k("Space") - k("KeyC") + lift) * speed * 0.6;
     // Ease: quick to start, quicker to stop.
     const rate = want.lengthSquared() > 0.01 ? 10 : 16;
     Vector3.LerpToRef(vel, want, 1 - Math.exp(-rate * dt), vel);
@@ -244,6 +249,9 @@ export function setupMovement(
       stick.y = Math.max(-1, Math.min(1, y));
       if (x || y) target = null;
     },
+    setLift(y) {
+      lift = Math.max(-1, Math.min(1, y));
+    },
     sync() {
       body.position.copyFrom(feetOf(camera.position));
       vel.setAll(0);
@@ -253,6 +261,7 @@ export function setupMovement(
     setPaused(on) {
       paused = on;
       down.clear();
+      stick.x = stick.y = lift = 0;
       this.sync();
     },
   };

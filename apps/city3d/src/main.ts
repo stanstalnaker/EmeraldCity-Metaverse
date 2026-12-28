@@ -19,7 +19,10 @@ import { buildPavilions, iconInside } from "./pavilions";
 import { buildVillas } from "./villas";
 import { buildLandscape } from "./landscape";
 import { People } from "./people";
-import { chooseQuality, runBenchmark, startPerfOverlay } from "./perf";
+import { chooseQuality, keepSharp, runBenchmark, startPerfOverlay } from "./perf";
+import { chatChannel, chatLine, openChat, setupChat } from "./chat";
+import { setupPhone } from "./phone";
+import { setupTouchLook } from "./look";
 import { Screens } from "./screens";
 import { loadSplats } from "./splats";
 import { setupInteractions } from "./interactions";
@@ -65,16 +68,18 @@ async function main() {
   if (import.meta.env.VITE_GATE_URL) Tools.CorsBehavior = "use-credentials";
   world = (await WORLDS[worldSlug]!.load()).default as WorldManifest;
   const intro = splash(worldSlug, world.name);
+  setupChat();
+  setupPhone();
   const canvas = $<HTMLCanvasElement>("c");
   const t0 = performance.now();
   let readyAt: number | null = null;
   const { engine, kind } = await createEngine(canvas);
   const q = chooseQuality(params.get("quality"));
-  engine.setHardwareScalingLevel(q.hardwareScaling);
+  const sharpness = keepSharp(engine, q);
   const scene = new Scene(engine);
   scene.collisionsEnabled = true;
   scene.gravity = new Vector3(0, -0.45, 0);
-  if (params.has("shot")) document.querySelectorAll<HTMLElement>("#hud, #loading, #dock, #chat, #help, #compass, #splash").forEach((e) => (e.style.display = "none"));
+  if (params.has("shot")) document.querySelectorAll<HTMLElement>("#hud, #loading, #dock, #chat, #help, #compass, #splash, #tabbar, #pad").forEach((e) => (e.style.display = "none"));
 
   // First-person camera at the requested property (or the world default).
   const spawn = spawnFor(world, params.get("pavilion_id"));
@@ -86,6 +91,7 @@ async function main() {
   camera.inertia = 0.5; // mouse look settles quickly; movement easing lives in movement.ts
   // Collisions, gravity and steps belong to the player body in movement.ts.
   camera.attachControl(canvas, true);
+  setupTouchLook(camera, canvas);
   if (params.has("yaw")) camera.rotation.y = Number(params.get("yaw"));
   if (params.has("pitch")) camera.rotation.x = Number(params.get("pitch"));
   if (params.has("pos")) {
@@ -279,6 +285,7 @@ async function main() {
     window.addEventListener("pointerup", end);
     window.addEventListener("pointercancel", end);
   };
+  let walkHere: ((e: { clientX: number; clientY: number }) => void) | null = null;
   // Click a screen to see what it shows.
   scene.onPointerDown = (_evt, pick) => {
     // Someone you can see: a click on them, or just beside them (avatars are slim), opens their card.
@@ -286,7 +293,10 @@ async function main() {
     const who = avatarAt(pick?.pickedMesh?.metadata, _evt);
     if (who === "zeke") return onRelease(_evt, () => openChat("zeke"));
     if (who !== null && direct) return direct.card(who, _evt.clientX, _evt.clientY);
-    if (!pick?.hit || !pick.pickedMesh) return;
+    const walk = () => {
+      if (_evt.pointerType === "touch") onRelease(_evt, () => walkHere?.(_evt));
+    };
+    if (!pick?.hit || !pick.pickedMesh) return walk(); // floors aren't click targets, but can be walked to
     if (pick.pickedMesh.metadata?.iconGallery) return showIconGallery();
     const portalTo = pick.pickedMesh.metadata?.portal as string | undefined;
     const portal = landscape?.portals.find((p) => p.to === portalTo);
@@ -294,7 +304,8 @@ async function main() {
     if (interactions.click(pick.pickedMesh, pick.pickedPoint)) return;
     const name = (pick.pickedMesh.metadata?.screenOf as string | undefined) ?? pick.pickedMesh.name;
     const content = screens.get(name);
-    if (content) showScreen(name, content);
+    if (content) return showScreen(name, content);
+    walk();
   };
   scene.onBeforeRenderObservable.add(() => interactions.tick());
   // Walk, run, jump, fly; terrain worlds stand on the heightmap (cheaper than 260k-vertex collisions).
@@ -319,15 +330,20 @@ async function main() {
     if (Vector3.DistanceSquared(from, to) > 25 * 25) return;
     for (const p of landscape?.portals ?? []) if (crossesPortal(from, to, p)) return travel(p);
   });
-  setupHud({ camera, assetBase, onTeleport: () => { mover.sync(); streamer.update(camera.position); }, fly: params.has("fly"), onFly: (on) => mover.setFlying(on), onStick: (x, y) => mover.setStick(x, y) });
-  // Double-click the floor to walk there.
-  canvas.addEventListener("dblclick", (e) => {
-    const hit = scene.pick(e.offsetX * (engine.getRenderWidth() / canvas.clientWidth), e.offsetY * (engine.getRenderHeight() / canvas.clientHeight), (m) => m.isPickable && m.isEnabled() && m.isVisible);
+  setupHud({ camera, assetBase, onTeleport: () => { mover.sync(); streamer.update(camera.position); }, fly: params.has("fly"), onFly: (on) => mover.setFlying(on), onStick: (x, y) => mover.setStick(x, y), onLift: (y) => mover.setLift(y) });
+  // Double-click the floor to walk there; on a touch screen, one tap.
+  const walkTo = (clientX: number, clientY: number) => {
+    const r = canvas.getBoundingClientRect();
+    const hit = scene.pick(clientX - r.left, clientY - r.top, (m) => (m.isPickable || m.checkCollisions) && m.isEnabled() && m.isVisible);
     const n = hit?.getNormal(true);
     if (!hit?.pickedPoint || !n || n.y < 0.6 || Vector3.Distance(hit.pickedPoint, camera.position) > 300) return;
     mover.goTo(hit.pickedPoint);
-    showRipple(e.clientX, e.clientY);
-  });
+    showRipple(clientX, clientY);
+  };
+  walkHere = (e) => {
+    if (!mover.flying) walkTo(e.clientX, e.clientY);
+  };
+  canvas.addEventListener("dblclick", (e) => walkTo(e.clientX, e.clientY));
 
   /**
    * Teleport to a place given by its floor (kiosk, lifts, map, Go to). The building there may not be
@@ -581,6 +597,7 @@ async function main() {
     if (params.has("bench")) runBenchmark(scene, camera, sample, { world: worldSlug, quality: q.quality, renderer: kind, assets: useGlb ? "glb" : "legacy", readyMs: Math.round(readyAt) });
   }
   if (params.has("debug")) Object.assign(window, { __city: { scene, camera, interactions, people, streamer, mover } });
+  if (!params.has("bench")) sharpness.start();
   (window as unknown as { __ready: boolean }).__ready = true;
 }
 
@@ -629,7 +646,6 @@ async function presenceToken(): Promise<string | null> {
   return null;
 }
 
-let chatMode: "everyone" | "zeke" = "everyone";
 let people: People | null = null;
 let direct: Direct | null = null;
 let services: ReturnType<typeof setupServices> | null = null;
@@ -637,15 +653,7 @@ let services: ReturnType<typeof setupServices> | null = null;
 async function startPeople(scene: Scene, camera: UniversalCamera, w: WorldManifest, slug: string): Promise<People | null> {
   const url = (import.meta.env.VITE_PRESENCE_URL as string | undefined) ?? (import.meta.env.DEV ? `ws://${location.hostname}:8787` : null);
   const token = await presenceToken();
-  const log = (line: string, kind: "chat" | "system" | "zeke" = "system") => {
-    const el = document.createElement("div");
-    el.className = `line ${kind}`;
-    el.textContent = line;
-    const box = $("chat-log");
-    box.appendChild(el);
-    while (box.children.length > 80) box.firstChild!.remove();
-    box.scrollTop = box.scrollHeight;
-  };
+  const log = chatLine;
   if (!url || !token || params.has("shot")) {
     if (!params.has("shot")) log(url ? "Sign in with your HubID to meet people here." : "Presence is not configured.");
     return null;
@@ -672,12 +680,13 @@ async function startPeople(scene: Scene, camera: UniversalCamera, w: WorldManife
     const text = input.value.trim();
     if (!text || !people) return;
     input.value = "";
-    if (chatMode === "zeke") {
-      log(`You → Zeke: ${text}`, "chat");
-      log(`Zeke: ${await people.askZeke(text)}`, "zeke");
+    if (chatChannel() === "zeke") {
+      chatLine(`You: ${text}`, "chat", "zeke");
+      const wait = chatLine("Zeke is thinking…", "system", "zeke");
+      const answer = await people.askZeke(text).finally(() => wait.remove());
+      chatLine(`Zeke: ${answer}`, "zeke");
     } else people.say(text);
   };
-  $("chat-mode").onclick = () => openChat(chatMode === "zeke" ? "everyone" : "zeke");
   $("voice-btn").onclick = async () => {
     if (!people) return;
     if (people.voiceOn) {
@@ -688,23 +697,7 @@ async function startPeople(scene: Scene, camera: UniversalCamera, w: WorldManife
       setButton("voice-btn", "Voice on", true);
     }
   };
-  // Keys typed in chat must not walk the camera.
-  input.addEventListener("keydown", (e) => e.stopPropagation());
   return people;
-}
-
-function openChat(mode: "everyone" | "zeke") {
-  chatMode = mode;
-  $("chat").classList.add("open");
-  $("chat-mode").textContent = mode === "zeke" ? "Asking Zeke" : "Everyone here";
-  $("chat-mode").classList.toggle("zeke", mode === "zeke"); // Zeke's teal and soul icon
-  $<HTMLInputElement>("chat-input").placeholder = mode === "zeke" ? "Ask Zeke anything about the city…" : "Say something to everyone here…";
-  $<HTMLInputElement>("chat-input").focus();
-  // Show where to type, even when the chat was already open.
-  const form = $("chat-form");
-  form.classList.remove("ask");
-  void form.offsetWidth; // restart the glow
-  form.classList.add("ask");
 }
 
 function esc(t: string) {
