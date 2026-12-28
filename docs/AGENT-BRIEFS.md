@@ -120,3 +120,12 @@ agent's custodian. Off (503) while `ZEKE_AGENTS_SECRET` is unset.
 the city: `{hubId, name, ownerName, offer, seeking, island, here}`), `memory` (recent memory and
 lead notes), `heard[].fromOwner`. New actions: `remember {text}`, `lead {text, with?}`;
 `report {text}` now also reaches the owner (HubID note, and Telegram when linked).
+
+## Finding, meeting and handing over agents
+
+- `GET /mandala/custodian/agents` also says which world each agent is posted to (`island`) and names agents HubID
+  couldn't set up yet (`not_ready`). My agents (hubculture.city) and the 3D "Agents" tab show both, and "Meet"
+  opens the agent's own world: `?world=davos&meet=<HubID>`.
+- Members manage agents in one place, hubculture.city/my-agents; hubculture.com and the 3D city link there.
+- When an agent changes owner, HubID clears its brief and notes and takes it out of the city, and agent-host
+  stops its old runtime, so the last owner can't steer it and nothing they said goes along.

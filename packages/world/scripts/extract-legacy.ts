@@ -151,8 +151,10 @@ const TRANSFORMS: Record<string, WorldModel["transform"]> = {
   "wellness-underwater": { position: { x: -1450, y: -0.01, z: -195 }, scale: 24.801, rotationY: 0 },
   // demo3t.js:2494-2498 (baseCoords [475, 0, 889], scale 25.4, angle 0.33·π/2)
   btg: { position: { x: 475, y: 0, z: 889 }, scale: 25.4, rotationY: (0.33 * Math.PI) / 2 },
-  // demo3t.js:1801-1807 (root rotated π/2 about Y, at (1590, 130.5, -92), scale 0.9)
-  high3: { position: { x: 1590, y: 130.5, z: -92 }, scale: 0.9, rotationY: Math.PI / 2 },
+  // demo3t.js:1801-1807: root rotated π/2 about Y, at (1590, 130.5, -92), scale 0.9. There the callback
+  // REPLACES the file's own root position (464.098, 5700.833, 953.938); a parent adds to it, so it is taken
+  // off here, or the tower stands 5 km up. 0.45 m higher, so its slab clears the lawn as it did there.
+  high3: { position: { x: 731.456, y: -4999.8, z: 325.688 }, scale: 0.9, rotationY: Math.PI / 2 },
 };
 for (const m of models) if (TRANSFORMS[m.id]) m.transform = TRANSFORMS[m.id];
 

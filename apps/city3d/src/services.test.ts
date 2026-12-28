@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { MemberApi } from "./services";
+import { MemberApi, agentWhere } from "./services";
 
 describe("MemberApi base", () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -27,5 +27,18 @@ describe("MemberApi base", () => {
 
   it("uses a sample member with neither", () => {
     expect(MemberApi.from(null, null).live).toBe(false);
+  });
+});
+
+describe("where my agents are", () => {
+  const a = (over = {}) => ({ id: 5, name: "Nova", status: "active", tier: null, inCity: true, island: "davos", ...over });
+
+  it("says so, and offers the world to open when it is another one", () => {
+    expect(agentWhere(a(), false, "emerald-city")).toEqual({ note: "In Davos", go: "davos" });
+    expect(agentWhere(a(), true, "davos")).toEqual({ note: "Here now", go: null });
+    expect(agentWhere(a(), false, "davos").go).toBe(null);
+    expect(agentWhere(a({ island: undefined }), false, "bermuda").go).toBe(null); // a HubID that doesn't say
+    expect(agentWhere(a({ inCity: false }), false, "bermuda")).toEqual({ note: "At home", go: null });
+    expect(agentWhere(a({ status: "suspended" }), false, "bermuda").note).toBe("Paused");
   });
 });

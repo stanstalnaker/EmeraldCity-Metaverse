@@ -197,7 +197,7 @@ async function main() {
     if (world.osm && townUrl && !params.has("notown")) {
       mapTown = (await (await fetch(townUrl)).json()) as OsmTown;
       town = buildTown(scene, mapTown, ground, {
-        style: tropical ? "tropical" : "alpine", winter, keepClear: world.pavilions?.filter((p) => p.kind === "agent").map((p) => [p.position[0], p.position[2], 13.5]), sea, tiles: landscape.tiles, plants, near: reach.near, far: reach.far, planting: tropical ? reach.trees : reach.near,
+        style: tropical ? "tropical" : "alpine", winter, keepClear: [...(world.pavilions ?? []).filter((p) => p.kind === "agent").map((p): [number, number, number] => [p.position[0], p.position[2], 13.5]), ...floorSpots()], sea, tiles: landscape.tiles, plants, near: reach.near, far: reach.far, planting: tropical ? reach.trees : reach.near,
         venues: WORLDS[worldSlug]!.venues?.map((v) => (v.year < 2027 ? { ...v, name: `${v.name} (${v.year})` } : v)), adopt, release,
       });
       // The houses along the Promenade, as places to go.
@@ -421,7 +421,7 @@ async function main() {
     await streamer.preload(camera.position);
     if (n !== arrivals) return; // a newer teleport took over
     readyAround(at.x, at.z);
-    const hit = scene.pickWithRay(new Ray(new Vector3(at.x, at.y + 1.2, at.z), Vector3.Down(), 8), (m) => m.checkCollisions && m.isEnabled() && m.name !== "player-body" && !m.name.startsWith("portal-"));
+    const hit = scene.pickWithRay(new Ray(new Vector3(at.x, at.y + 1.2, at.z), Vector3.Down(), 40), (m) => m.checkCollisions && m.isEnabled() && m.name !== "player-body" && !m.name.startsWith("portal-"));
     let x = at.x, z = at.z;
     // Davos: a stop can fall inside an OpenStreetMap building (a station hall, a museum). Step out
     // to the nearest open ground, searching rings outward.
@@ -508,6 +508,7 @@ async function main() {
   const siteUrl = (import.meta.env.VITE_SITE_URL as string | undefined) ?? "https://beta.hubculture.city";
   services = setupServices({
     api: MemberApi.from(memberApi, gateUrl),
+    world: worldSlug,
     message: (hubId) => direct?.open(hubId),
     here: () => people?.here() ?? [],
     goTo: (hubId) => {
@@ -880,17 +881,22 @@ function meetWhenHere(
   card: (hubId: number, x: number, y: number) => void,
 ) {
   const started = performance.now();
+  let told = false;
   const timer = setInterval(() => {
     const spot = people.spotNear(hubId);
+    if (!spot && !told && performance.now() - started > 4000) {
+      told = true;
+      logLine("Waiting for them to arrive. An agent just put in the city takes up to a minute.");
+    }
     if (spot) {
       clearInterval(timer);
       stand(spot);
       const name = people.actor(hubId)?.displayName ?? "They";
       setTimeout(() => card(hubId, innerWidth / 2, innerHeight * 0.42), 1200);
       logLine(`${name} is here, in front of you.`);
-    } else if (performance.now() - started > 60_000) {
+    } else if (performance.now() - started > 90_000) {
       clearInterval(timer);
-      logLine("They aren't in this world just now. Agents appear when their owner has them in the city and the agent host is running.");
+      logLine("They haven't arrived in this world. If it's your agent, check on My agents that it is in the city, has Ven to think with and isn't paused; or it may be visiting another world.");
     }
   }, 1000);
 }
@@ -910,9 +916,22 @@ function squareAround(t: NonNullable<NonNullable<WorldManifest["terrain"]>["tile
   return { minX: cx - half, maxX: cx + half, minZ: cz - half, maxZ: cz + half };
 }
 
+/** Circles covering the broad floors (the tennis court), where nothing may grow: middle and radius. */
+function floorSpots(): [number, number, number][] {
+  const out: [number, number, number][] = [];
+  for (const p of world.primitives ?? []) {
+    const w = p.scale[0]!, d = p.scale[2]!;
+    if (p.shape !== "cube" || w < 6 || d < 6) continue;
+    const a = 2 * Math.atan2(p.rotation[1]!, p.rotation[3]!), c = Math.cos(a), s = Math.sin(a);
+    for (let u = -w / 2; u <= w / 2; u += 3) for (let v = -d / 2; v <= d / 2; v += 3) out.push([p.position[0]! + u * c + v * s, p.position[2]! - u * s + v * c, 4]);
+  }
+  return out;
+}
+
 /** Flower beds and shade around the Ariel Sands beach house, clear of the lawn, court and paths. */
 function arielGarden(out: Map<PlantKind, Plant[]>, ground: (x: number, z: number) => number) {
   const solid = [...(world.meshes ?? []), ...(world.primitives ?? []), ...(world.portals ?? [])].map((p) => p.position);
+  const floors = floorSpots();
   const spawnAt = world.defaultSpawn.position, sea = world.environment!.water![0]!.center[1];
   let seed = 4217;
   const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
@@ -921,7 +940,7 @@ function arielGarden(out: Map<PlantKind, Plant[]>, ground: (x: number, z: number
     const cx = 8 + rnd() * 240, cz = 60 + rnd() * 188, kind = kinds[Math.floor(rnd() * kinds.length)]!, tree = kind === "poinciana" || kind === "cedar";
     for (let k = 0; k < (tree ? 1 : 5); k++) {
       const x = cx + (rnd() - 0.5) * 6, z = cz + (rnd() - 0.5) * 3.5, y = ground(x, z);
-      if (y < sea + 0.8 || Math.hypot(x - spawnAt.x, z - spawnAt.z) < 14 || solid.some((p) => Math.hypot(p[0]! - x, p[2]! - z) < (tree ? 9 : 4.5))) continue;
+      if (y < sea + 0.8 || Math.hypot(x - spawnAt.x, z - spawnAt.z) < 14 || solid.some((p) => Math.hypot(p[0]! - x, p[2]! - z) < (tree ? 9 : 4.5)) || floors.some(([fx, fz, r]) => Math.hypot(fx - x, fz - z) < r + (tree ? 2 : 0))) continue;
       (out.get(kind) ?? out.set(kind, []).get(kind)!).push([x, y, z, 0.8 + rnd() * 0.5, rnd() * 6.283, rnd()]);
     }
   }

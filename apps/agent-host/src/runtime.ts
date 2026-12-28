@@ -1171,10 +1171,11 @@ export class AgentRuntime {
   private placeAt(place: string | undefined) {
     if (!this.world) return;
     const p = place ? findPlace(this.world.places, place) : undefined;
-    // Stand a little apart from others arriving at the same spot.
-    const a = (this.def.hubId % 12) * (Math.PI / 6);
-    this.x = (p?.x ?? this.world.arrival.x) + Math.cos(a) * 2.5;
-    this.z = (p?.z ?? this.world.arrival.z) + Math.sin(a) * 2.5;
+    // Stand a little apart from others arriving at the same spot: each at its own angle, in three rings,
+    // so an owner's agents (ids often in a row) don't land inside each other.
+    const a = this.def.hubId * 2.39996, r = 2.2 + (this.def.hubId % 3) * 0.9;
+    this.x = (p?.x ?? this.world.arrival.x) + Math.cos(a) * r;
+    this.z = (p?.z ?? this.world.arrival.z) + Math.sin(a) * r;
     this.heading = this.world.arrival.heading;
   }
 

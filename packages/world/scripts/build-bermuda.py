@@ -29,6 +29,7 @@ from shapely.ops import linemerge
 from shapely.strtree import STRtree
 
 import tilefile
+from bermuda_court import level_court
 
 DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data") + "/"
 BAY = (32.2967, -64.7488)
@@ -329,6 +330,7 @@ def main():
     world["osm"] = "bermuda.osm.json"
     world["source"] = "Whole island: OpenStreetMap and AWS Terrain Tiles. Ariel Sands beach house, pool and tennis court: hub/VR-HubCulture (2017-18), placed at Cox's Bay."
     world["attribution"] = "Map data © OpenStreetMap contributors (ODbL) · Elevation: AWS Terrain Tiles (Mapzen/Tilezen; SRTM and others)"
+    level_court(world, json.load(open(DATA + "bermuda.unity-island.json")))
     json.dump(world, open(DATA + "bermuda.world.json", "w"), separators=(",", ":"), ensure_ascii=False)
 
     print(f"rings {len(rings)} land {land.sum() * F * F / 1e6:.1f} km2 · tiles {len(index)} · buildings {len(buildings)} roads {len(roads)} pools {len(pools)} piers {len(piers)} · high {g.max() - SEA:.0f} m")
