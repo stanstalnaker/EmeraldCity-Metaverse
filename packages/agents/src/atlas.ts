@@ -7,6 +7,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import { gunzipSync } from "node:zlib";
 import { HUB_ARCHIPELAGO, type Island } from "@emerald-city/archipelago";
 import { placesOf, StreetGraph, type Place } from "./nav";
 import { groundHeight, matchVenues, TileGround, type OsmTown, type Venue, type WorldManifest } from "@emerald-city/world";
@@ -42,8 +43,7 @@ export function loadWorld(slug: string, dir = dataDir()): WorldInfo | null {
     const raw = readFileSync(join(dir, w.terrain.heightmap));
     const h = new Uint16Array(raw.buffer, raw.byteOffset, raw.byteLength / 2);
     const t = w.terrain;
-    const fine = t.tiles ? readFileSync(join(dir, t.tiles.file)) : null;
-    const tiles = t.tiles && fine ? new TileGround(t.tiles, fine.buffer, fine.byteOffset) : null;
+    const tiles = t.tiles ? new TileGround(t.tiles, gunzipSync(readFileSync(join(dir, t.tiles.file)))) : null;
     ground = (x, z) => groundHeight(t, h, tiles, x, z);
   }
   let streets: StreetGraph | null = null;

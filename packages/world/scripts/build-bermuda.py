@@ -26,6 +26,9 @@ from PIL import Image, ImageDraw
 from scipy.ndimage import distance_transform_edt, gaussian_filter, map_coordinates, percentile_filter
 from shapely.geometry import LineString, MultiPoint, Point, Polygon
 from shapely.ops import linemerge
+from shapely.strtree import STRtree
+
+import tilefile
 
 DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data") + "/"
 BAY = (32.2967, -64.7488)
@@ -36,7 +39,7 @@ LON0, LAT0 = BAY[1] - 128 / MO, BAY[0] - 75 / ML
 SEA, F, CELL, N = 3.0, 4, 8, 64  # sea level, working grid (m), tile cell (m), cells per tile
 TILE = CELL * N
 GX, GZ, W, H = -26 * TILE, -12 * TILE, 46, 33  # the area in tiles
-BASE, HEIGHT = -5.0, 92.0
+BASE, HEIGHT = -5.0, tilefile.RANGE
 
 ROADS = {"trunk": 8, "primary": 7.5, "secondary": 7, "secondary_link": 6, "tertiary": 6, "unclassified": 5, "residential": 4.6, "living_street": 4.6, "pedestrian": 5,
          "service": 3.2, "track": 2.8, "footway": 1.8, "path": 1.5, "cycleway": 2, "steps": 1.8}
@@ -217,7 +220,7 @@ def main():
     patch = 0.75 + 0.35 * np.sin(X * 0.011 + 1.3 * np.sin(Z * 0.007)) * np.cos(Z * 0.013)  # sand and reef patches
     wet = SEA - 0.1 - np.clip(-sd * 0.03 * np.clip(patch, 0.3, 1.2), 0, 7.6)
     g = np.where(sd > 0, dry, wet)
-    g = np.clip(gaussian_filter(g, 0.9), BASE + 0.05, BASE + HEIGHT - 0.5)
+    g = np.maximum(gaussian_filter(g, 0.9), BASE + 0.05)
 
     cover[(cover == 0) & (sd > -40) & (sd < 7)] = 3  # limestone where the shore isn't beach
     cover[(sd <= 2) & (beach > 0.02)] = 1
@@ -232,11 +235,7 @@ def main():
     gq = np.round((gt - BASE) / HEIGHT * 65535).astype("<u2")
     gv = gq / 65535 * HEIGHT + BASE
     cut = lambda a, i, j: a[j * N:(j + 1) * N + 1, i * N:(i + 1) * N + 1]
-    with open(DATA + "bermuda.tiles.bin", "wb") as f:
-        for i, j in index:
-            f.write(cut(gq, i, j).tobytes())
-        for i, j in index:
-            f.write(cut(ct, i, j).astype("u1").tobytes())
+    tilefile.write(DATA + "bermuda.tiles.bin", *(np.stack([cut(a, i, j) for i, j in index]) for a in (gq, ct)))
 
     def island(x, z):
         """The drawn island surface (same triangles as TileGround)."""
@@ -291,26 +290,38 @@ def main():
     at = lambda a, x, z: float(a[min(max(int(round((z - GZ) / F)), 0), h - 1), min(max(int(round((x - GX) / F)), 0), w - 1)])
     gv_sd, gu_sd = np.gradient(gaussian_filter(sd, 5))
 
-    def stop(id_, label, la, lo, mode):
+    shapes = [Polygon(b["ring"]).buffer(0) for b in buildings]
+    shape_tree = STRtree(shapes)
+
+    def stop(id_, label, la, lo, mode, name=None):
         x, z = xz(la, lo)
+        if name:  # a building in the data: the nearest street spot that sees it past its neighbours
+            k = min((i for i, b in enumerate(buildings) if b.get("name") == name), key=lambda i: shapes[i].distance(Point(x, z)))
+            c = shapes[k].centroid
+            x, z = c.x, c.y
+            seen = lambda p: all(i == k for i in shape_tree.query(LineString([p, (x, z)]), predicate="intersects"))
+            near = [tuple(map(float, p)) for p in dots[np.argsort(np.hypot(dots[:, 0] - x, dots[:, 1] - z))[:600]]]
+            spot = next((p for p in near if shapes[k].distance(Point(p)) > mode and seen(p)), None)
+            if spot is None:
+                sys.exit(f"no street sees {name}")
         if mode == "beach":  # on the dry sand, with the beach running away beside the sea
             spots = ((x + r * math.sin(a), z + r * math.cos(a)) for r in range(0, 160, 4) for a in np.linspace(0, 2 * math.pi, 24, endpoint=False))
             px_, pz_ = next((p for p in spots if 9 < at(sd, *p) < 18), (x, z))
             yaw = math.atan2(-at(gu_sd, px_, pz_), -at(gv_sd, px_, pz_)) + 0.95
         else:  # on the nearest street, facing the place from at least `mode` metres
             d = np.hypot(dots[:, 0] - x, dots[:, 1] - z)
-            px_, pz_ = map(float, dots[int(np.argmin(d + (d < mode) * 1000))])
+            px_, pz_ = spot if name else map(float, dots[int(np.argmin(d + (d < mode) * 1000))])
             yaw = math.atan2(x - px_, z - pz_) - (0.95 if id_ == "hamilton" else 0)  # Front Street: along the shopfronts
         yaw = math.atan2(math.sin(yaw), math.cos(yaw))
-        world["teleports"].append({"id": id_, "label": label, "position": {"x": round(px_, 1), "y": round(max(ground(px_, pz_), SEA + 0.3), 2), "z": round(pz_, 1)}, "rotationY": round(yaw, 3), "group": "kiosk"})
+        world["teleports"].append({"id": id_, "label": label, "position": {"x": round(px_, 1), "y": round(max(ground(px_, pz_), SEA + 0.3), 2), "z": round(pz_, 1)}, "rotationY": round(yaw, 3), "group": "kiosk", "theme": "Beaches" if mode == "beach" else "Towns and sights"})
 
     world["teleports"] = [{"id": "hub-ariel-sands", "label": "Hub Culture · Ariel Sands, Devonshire", "position": dict(s), "rotationY": world["defaultSpawn"]["rotationY"], "group": "kiosk"}]
-    for a in [("hamilton", "Hamilton · Front Street", 32.2925, -64.7853, 6), ("cathedral", "Hamilton Cathedral", 32.2952, -64.7823, 14), ("princess", "Hamilton Princess", 32.2906, -64.7923, 25),
-              ("flatts", "Flatts Village", 32.3222, -64.7378, 8), ("devonshire", "Devonshire · Old Church", 32.3042, -64.7536, 12), ("devonshire-bay", "Devonshire Bay Beach", 32.3008, -64.7447, "beach"),
+    for a in [("hamilton", "Hamilton · Front Street", 32.2925, -64.7853, 6), ("cathedral", "Hamilton Cathedral", 32.2952, -64.7823, 24, "Cathedral of the Most Holy Trinity"), ("princess", "Hamilton Princess", 32.2906, -64.7923, 16, "Fairmont Hamilton Princess"),
+              ("flatts", "Flatts Village", 32.3222, -64.7378, 8), ("devonshire", "Devonshire · Old Church", 32.3042, -64.7536, 20, "Old Devonshire Church"), ("devonshire-bay", "Devonshire Bay Beach", 32.3008, -64.7447, "beach"),
               ("elbow", "Elbow Beach", 32.2723, -64.778, "beach"), ("warwick", "Warwick Long Bay", 32.2585, -64.808, "beach"), ("jobsons", "Jobson's Cove", 32.256, -64.8125, "beach"),
-              ("horseshoe", "Horseshoe Bay", 32.2522, -64.8211, "beach"), ("gibbs", "Gibbs Hill Lighthouse", 32.2528, -64.8347, 34), ("somerset", "Somerset Village", 32.2962, -64.87, 5),
+              ("horseshoe", "Horseshoe Bay", 32.2522, -64.8211, "beach"), ("gibbs", "Gibbs Hill Lighthouse", 32.2528, -64.8347, 34), ("somerset", "Somerset Village", 32.3021, -64.8694, 14, "The MarketPlace"),
               ("dockyard", "Royal Naval Dockyard", 32.3251, -64.8352, 20), ("johnsmiths", "John Smith's Bay", 32.3192, -64.7129, "beach"), ("shelly", "Shelly Bay", 32.3329, -64.7392, "beach"),
-              ("st-georges", "St George's · King's Square", 32.3811, -64.6768, 6), ("tobacco", "Tobacco Bay", 32.3884, -64.6803, "beach"), ("st-catherine", "Fort St Catherine", 32.3906, -64.6745, 30),
+              ("st-georges", "St George's · King's Square", 32.3811, -64.6768, 16, "Town Hall"), ("tobacco", "Tobacco Bay", 32.3884, -64.6803, "beach"), ("st-catherine", "Fort St Catherine", 32.3906, -64.6745, 14, "Fort St. Catherine"),
               ("st-davids", "St David's Lighthouse", 32.364, -64.6517, 30), ("clearwater", "Clearwater Beach", 32.3557, -64.6598, "beach")]:
         stop(*a)
     light = lambda label, name, tall, band: {"kind": "lighthouse", "label": label, "position": [round(towers[name][0], 1), round(ground(*towers[name]), 2), round(towers[name][1], 1)], "height": tall, "band": band}

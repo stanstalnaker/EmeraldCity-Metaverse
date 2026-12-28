@@ -6,7 +6,7 @@ Davos on its real ground, from swisstopo's open surveys.
   python3 build-davos-terrain.py <cache>     # half a minute; safe to run again
 
 Writes, in ../data:
-  davos.r16          the 14 km valley, 1025x1025 (drawn at every other sample)
+  davos.r16          the 14 km valley every 27 m, 513x513
   davos.tiles.bin    the town's ground every 4.6 m, with ground cover (see TerrainTiles)
   davos.osm.json     buildings gain their surveyed walls and roofs (`m`), height and roof kind;
                      surveyed buildings OpenStreetMap doesn't have get negative ids
@@ -29,10 +29,12 @@ from shapely.geometry import LineString, MultiPolygon, Point, Polygon
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
 
+import tilefile
+
 DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "data") + "/"
 LAT0, LON0, BASE = 46.8027, 9.8360, 1182.5
 ML, MO = 110574.0, 111320.0 * math.cos(math.radians(LAT0))
-SIZE, RES = 14000.0, 1025
+SIZE, RES = 14000.0, 513
 MESH = SIZE / 512  # the valley mesh's cell (27.34 m)
 N = 48
 CELL = MESH / 6  # 4.557 m: a tile covers exactly 8 x 8 cells of the valley mesh
@@ -280,22 +282,22 @@ def main():
     town, world = json.load(open(DATA + "davos.osm.json")), json.load(open(DATA + "davos.world.json"))
     first = "tiles" not in world["terrain"]
     T0 = dict(world["terrain"])
-    old = np.fromfile(DATA + "davos.r16", "<u2").reshape(RES, RES) / 65535 * T0["height"] + T0["origin"][1]
+    old = np.fromfile(DATA + "davos.r16", "<u2").reshape(T0["resolution"], -1) / 65535 * T0["height"] + T0["origin"][1]
 
     def old_base(x, z):
-        return float(map_coordinates(old, [[(1 - (z + 7000) / SIZE) * (RES - 1)], [(x + 7000) / SIZE * (RES - 1)]], order=1)[0])
+        return float(map_coordinates(old, [[(1 - (z + 7000) / SIZE) * (len(old) - 1)], [(x + 7000) / SIZE * (len(old) - 1)]], order=1)[0])
 
     dem = Dem(cache)
     soft = dem.blurred(0.8)
 
-    # ---- The valley, at every 13.7 m.
+    # ---- The valley.
     ax = np.linspace(-7000, 7000, RES)
     X, Z = np.meshgrid(ax, ax[::-1])
-    valley = dem.blurred(3)(X, Z)
+    valley = dem.blurred(5)(X, Z)
     floor = float(math.floor(valley.min()) - 1)
     height = float(math.ceil(valley.max() - floor) + 1)
     valley_q = np.round((valley - floor) / height * 65535).astype("<u2")
-    drawn = (valley_q / 65535 * height + floor)[::2, ::2]
+    drawn = valley_q / 65535 * height + floor
 
     def valley_mesh(x, z):
         c, r = (np.asarray(x, float) + 7000) / MESH, (7000 - np.asarray(z, float)) / MESH
@@ -364,8 +366,8 @@ def main():
     t = np.clip(distance_transform_edt(inside) / 5, 0, 1)
     fine = fine * t + valley_mesh(GX, GZ) * (1 - t)
     ty = float(math.floor(fine.min()) - 1)
-    th = float(math.ceil(fine.max() - ty) + 1)
-    fq = np.round((fine - ty) / th * 65535).astype("<u2")
+    th = tilefile.RANGE
+    fq = np.round((fine - ty) / tilefile.UNIT).astype("<u2")
     fv = fq / 65535 * th + ty
 
     def ground(x, z):
@@ -401,11 +403,7 @@ def main():
     cover = np.asarray(im)
     index = sorted(tiles, key=lambda t: (t[1], t[0]))
     cut = lambda a, i, j: a[(j - j0) * N:(j - j0 + 1) * N + 1, (i - i0) * N:(i - i0 + 1) * N + 1]
-    with open(DATA + "davos.tiles.bin", "wb") as f:
-        for i, j in index:
-            f.write(cut(fq, i, j).tobytes())
-        for i, j in index:
-            f.write(cut(cover, i, j).astype("u1").tobytes())
+    tilefile.write(DATA + "davos.tiles.bin", *(np.stack([cut(a, i, j) for i, j in index]) for a in (fq, cover)))
     valley_q.tofile(DATA + "davos.r16")
 
     # ---- Buildings: each OpenStreetMap footprint takes its surveyed walls and roof.
@@ -455,7 +453,7 @@ def main():
     json.dump(town, open(DATA + "davos.osm.json", "w"), separators=(",", ":"), ensure_ascii=False)
 
     # ---- Re-seat the world.
-    world["terrain"].update({"height": height, "origin": [-7000, floor, -7000],
+    world["terrain"].update({"resolution": RES, "height": height, "origin": [-7000, floor, -7000],
         "tiles": {"file": "davos.tiles.bin", "cell": CELL, "n": N, "origin": [gx, gz], "base": ty, "height": th, "over": True, "index": [[i - i0, j - j0] for i, j in index]}})
     world["source"] = "Real ground: swissALTI3D (swisstopo). Buildings: OpenStreetMap footprints with swissBUILDINGS3D walls and roofs. Chalet, ski area, Zeke and portals from hub/VR-HubCulture (2017)."
     world["attribution"] = "Elevation and buildings © swisstopo (swissALTI3D, swissBUILDINGS3D) · Map data © OpenStreetMap contributors (ODbL)"

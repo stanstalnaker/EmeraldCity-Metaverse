@@ -8,7 +8,7 @@
  * ?mood=day|golden|night  time of day (T cycles) · ?intro  replay the arrival flight · ?skip_intro  skip it
  */
 import { Ray, Scene, Tools, UniversalCamera, Vector3, type AbstractMesh } from "@babylonjs/core";
-import type { Portal, ScreenContent, Venue, WorldManifest } from "@emerald-city/world";
+import type { Portal, ScreenContent, TeleportDestination, Venue, WorldManifest } from "@emerald-city/world";
 import { spawnFor } from "@emerald-city/world";
 import davosHeights from "@emerald-city/world/data/davos.r16?url";
 import bermudaHeights from "@emerald-city/world/data/bermuda.r16?url";
@@ -188,9 +188,9 @@ async function main() {
         venues: WORLDS[worldSlug]!.venues?.map((v) => (v.year < 2027 ? { ...v, name: `${v.name} (${v.year})` } : v)), adopt, release,
       });
       // The houses along the Promenade, as places to go.
-      for (const v of town.venues()) {
+      for (const v of town.venues().sort((a, b) => a.venue.name.localeCompare(b.venue.name))) {
         if (v.venue.year < 2027 || world.teleports.some((t) => Math.hypot(t.position.x - v.x, t.position.z - v.z) < 6 && t.label.includes(v.venue.name))) continue;
-        world.teleports.push({ id: `venue:${v.venue.name}`, label: /^Promenade/.test(v.venue.at) ? `${v.venue.name} · ${v.venue.at}` : v.venue.name, position: { x: v.x, y: ground(v.x, v.z), z: v.z }, rotationY: v.yaw, group: "kiosk" });
+        world.teleports.push({ id: `venue:${v.venue.name}`, label: /^Promenade/.test(v.venue.at) ? `${v.venue.name} · ${v.venue.at}` : v.venue.name, position: { x: v.x, y: ground(v.x, v.z), z: v.z }, rotationY: v.yaw, group: "kiosk", theme: "Davos 2027" });
       }
     }
     readyAround(camera.position.x, camera.position.z);
@@ -537,7 +537,7 @@ async function main() {
       }
     } else {
       for (const t of world.teleports.filter((t) => t.group === "kiosk"))
-        markers.push({ label: t.label, x: t.position.x, z: t.position.z, kind: t.id.startsWith("hub-") ? "pavilion" : "landmark", go: stand(t.position.x, t.position.y, t.position.z, t.rotationY) });
+        markers.push({ label: t.label, x: t.position.x, z: t.position.z, kind: t.id.startsWith("hub-") ? "pavilion" : "landmark", group: headingOf(t), go: stand(t.position.x, t.position.y, t.position.z, t.rotationY) });
     }
     const t = world.terrain;
     const a = world.defaultSpawn.position;
@@ -546,7 +546,7 @@ async function main() {
       : worldSlug === "bermuda" && t?.tiles
         ? squareAround(t.tiles)
       : mapTown
-        ? { minX: a.x - 900, maxX: a.x + 900, minZ: a.z - 900, maxZ: a.z + 900 }
+        ? squareOf(world.teleports.filter((p) => p.theme || p.id.startsWith("hub-") || Math.hypot(p.position.x - a.x, p.position.z - a.z) < 700).map((p) => p.position))
         : t
           ? { minX: t.origin[0], maxX: t.origin[0] + t.size[0], minZ: t.origin[2], maxZ: t.origin[2] + t.size[1] }
           : { minX: a.x - 500, maxX: a.x + 500, minZ: a.z - 500, maxZ: a.z + 500 };
@@ -580,7 +580,7 @@ async function main() {
         const inside = iconInside(scene, p);
         return inside ? [{ label: "Inside the ICON", group: "Hub Culture", go: () => goTo(inside.position, inside.yaw) }] : [];
       }),
-      ...world.teleports.filter((t) => t.group === "kiosk").map((t) => ({ label: t.label, group: t.id.startsWith("hub-") ? "Hub Culture" : "Landmark", go: () => goTo(new Vector3(t.position.x, t.position.y, t.position.z), t.rotationY) })),
+      ...world.teleports.filter((t) => t.group === "kiosk").map((t) => ({ label: t.label, group: headingOf(t), go: () => goTo(new Vector3(t.position.x, t.position.y, t.position.z), t.rotationY) })),
       ...Object.entries(world.spawns).map(([id, sp]) => ({ label: id ? (/^\d+$/.test(id) ? propertyLabel(id) : id[0]!.toUpperCase() + id.slice(1)) : "Lotus", group: /^\d+$/.test(id) ? "Property" : "Place", go: () => goTo(new Vector3(sp.position.x, sp.position.y, sp.position.z), sp.rotationY) })),
       ...(world.villas ?? []).map((v) => ({ label: villaLabel(v.id), group: "Property", go: () => goTo(new Vector3(v.position[0] + Math.sin(v.rotationY) * 16, v.position[1], v.position[2] + Math.cos(v.rotationY) * 16), v.rotationY + Math.PI) })),
     ],
@@ -881,4 +881,16 @@ function arielGarden(out: Map<PlantKind, Plant[]>, ground: (x: number, z: number
       (out.get(kind) ?? out.set(kind, []).get(kind)!).push([x, y, z, 0.8 + rnd() * 0.5, rnd() * 6.283, rnd()]);
     }
   }
+}
+
+/** The heading a place is listed under. */
+function headingOf(t: TeleportDestination): string {
+  return t.id.startsWith("hub-") ? "Hub Culture" : (t.theme ?? "Landmarks");
+}
+
+/** A square with room to spare around some places, for the map of a town. */
+function squareOf(at: { x: number; z: number }[]) {
+  const xs = at.map((p) => p.x), zs = at.map((p) => p.z), x0 = Math.min(...xs), x1 = Math.max(...xs), z0 = Math.min(...zs), z1 = Math.max(...zs);
+  const half = Math.max(x1 - x0, z1 - z0, 1200) / 2 + 160, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+  return { minX: cx - half, maxX: cx + half, minZ: cz - half, maxZ: cz + half };
 }

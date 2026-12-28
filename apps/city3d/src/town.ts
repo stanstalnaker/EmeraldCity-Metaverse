@@ -685,7 +685,7 @@ function bermudaStyle(kind: Archetype, b: OsmBuilding): Style {
   const base: Style = { ground: R.WIN_BERMUDA, upper: R.WIN_BERMUDA, gable: R.PLAIN, groundH: STOREY, tint: wall, upperTint: wall, eaves: 0.35, roofRow: RR.LIME, roofTint: WHITE, balconies: r(5) < 0.3 ? "white" : "none", parapet: false };
   if (kind === "commercial") return { ...base, ground: r(8) < 0.5 ? R.SHOP : R.SHOP_AWNING, groundH: 3.8, tint: WHITE, balconies: r(5) < 0.7 ? "white" : "none" };
   if (kind === "hotel") return { ...base, balconies: "white" };
-  if (kind === "shed") return { ...base, ground: R.PLAIN, upper: R.PLAIN, balconies: "none" };
+  if (kind === "shed") return { ...base, balconies: "none" };
   if (kind === "church") return { ...base, ground: R.CHURCH, upper: R.CHURCH, groundH: Math.max(b.h, 3), tint: [1, 0.98, 0.94], upperTint: [1, 0.98, 0.94], balconies: "none" };
   return base;
 }

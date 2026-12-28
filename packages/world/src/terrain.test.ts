@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { gunzipSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import bermuda from "../data/bermuda.world.json";
 import { groundHeight, TileGround, terrainHeight, type WorldManifest } from "./index";
@@ -30,7 +31,7 @@ import type { OsmTown } from "./index";
 
 describe("Bermuda, the whole island", () => {
   const bin = readFileSync(resolve(import.meta.dirname, "../data/bermuda.tiles.bin"));
-  const tiles = new TileGround(w.terrain!.tiles!, bin.buffer as ArrayBuffer, bin.byteOffset);
+  const tiles = new TileGround(w.terrain!.tiles!, gunzipSync(bin));
   const at = (x: number, z: number) => groundHeight(w.terrain!, heights, tiles, x, z)!;
   const sea = w.environment!.water![0]!.center[1];
 
@@ -42,6 +43,10 @@ describe("Bermuda, the whole island", () => {
       expect(y, t.id).toBeGreaterThan(sea + 0.3);
       expect(Math.abs(y - t.position.y), t.id).toBeLessThan(0.6);
     }
+  });
+
+  it("refuses a ground file that was cut short", () => {
+    expect(() => new TileGround(w.terrain!.tiles!, gunzipSync(bin).subarray(0, 1000))).toThrow(/incomplete/);
   });
 
   it("joins the fine Ariel Sands ground to the island without a step", () => {
@@ -103,7 +108,7 @@ describe("Davos from OpenStreetMap", () => {
 
   it("buries nothing: every roof clears the ground around it, and the pavilions stand level", () => {
     const bin = readFileSync(resolve(import.meta.dirname, "../data/davos.tiles.bin")), hb = readFileSync(resolve(import.meta.dirname, "../data/davos.r16"));
-    const tiles = new TileGround(world.terrain!.tiles!, bin.buffer as ArrayBuffer, bin.byteOffset);
+    const tiles = new TileGround(world.terrain!.tiles!, gunzipSync(bin));
     const h = new Uint16Array(hb.buffer, hb.byteOffset, hb.byteLength / 2);
     const at = (x: number, z: number) => groundHeight(world.terrain!, h, tiles, x, z)!;
     const buried: number[] = [];

@@ -18,6 +18,7 @@ import {
 } from "@babylonjs/core";
 import "@babylonjs/loaders/glTF";
 import earcut from "earcut";
+import { gunzipSync } from "fflate";
 import { groundHeight, inHeightmap, portalFacing, terrainGrid, TileGround, type GeneratedCity, type InstanceBatch, type Landmark, type Placement, type Portal, type WorldManifest, type WorldMaterial } from "@emerald-city/world";
 
 /**
@@ -54,7 +55,7 @@ export async function buildLandscape(scene: Scene, world: WorldManifest, heightm
   if (t && heightmapUrl) {
     const [hb, tb] = await Promise.all([fetch(heightmapUrl).then((r) => r.arrayBuffer()), t.tiles && tilesUrl ? fetch(tilesUrl).then((r) => r.arrayBuffer()) : null]);
     heights = new Uint16Array(hb);
-    if (tb) tiles = new TileGround(t.tiles!, tb);
+    if (tb) tiles = new TileGround(t.tiles!, gunzipSync(new Uint8Array(tb)));
     const step = t.resolution > 600 ? 2 : 1; // ~263k vertices for 1025² heightmaps
     const n = Math.floor((t.resolution - 1) / step) + 1;
     const positions = new Float32Array(n * n * 3);

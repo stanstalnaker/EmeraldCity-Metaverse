@@ -97,6 +97,7 @@ city.beta.hubculture.city { import beta_gate
                                  match header Content-Type application/wasm* text/* application/javascript* }
                         file_server }
   handle { root * /srv/emerald-city-beta/apps/city3d/dist
+           encode zstd gzip   # the town maps are JSON: 2.4 MB becomes 0.8 (Davos), 4.5 becomes 1.3 (Bermuda)
            file_server } }
 # Presence checks the HubID token itself; no gate (browsers can't send cookies or passwords on WebSockets cross-site).
 presence.beta.hubculture.city { reverse_proxy 127.0.0.1:8787 }

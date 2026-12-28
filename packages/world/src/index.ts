@@ -75,6 +75,8 @@ export interface TeleportDestination {
   position: Vec3;
   /** "kiosk" = arrival kiosk, "lift" = lift floor buttons, "other". */
   group: "kiosk" | "lift" | "other";
+  /** Heading it is listed under ("Beaches"); Hub Culture's own places come first anyway. */
+  theme?: string;
   /** Direction to face on arrival (radians), when it matters (e.g. facing a building). */
   rotationY?: number;
 }
@@ -133,8 +135,10 @@ export interface Terrain {
 }
 
 /**
- * Fine ground tiles, one binary file: for every tile in `index`, (n+1)² little-endian uint16 heights
- * (rows south to north, columns west to east), then for every tile (n+1)² uint8 ground covers.
+ * Fine ground tiles in one gzipped file. Unzipped, for every tile in `index` there are (n+1)² heights
+ * (rows south to north, columns west to east) and then, for every tile, (n+1)² uint8 ground covers.
+ * Each height is a uint16 difference from the one before it in its row (or, first in a row, from the
+ * row before); all low bytes come first, then all high bytes. scripts/tilefile.py writes it.
  */
 export interface TerrainTiles {
   file: string;
@@ -299,20 +303,24 @@ export function terrainHeight(t: Terrain, heights: Uint16Array, x: number, z: nu
 
 /** Reads a world's fine ground tiles; the same for the 3D city and for agents walking in it. */
 export class TileGround {
-  readonly heights: Uint16Array;
+  private readonly heights: Uint16Array;
   readonly covers: Uint8Array;
   private readonly at = new Map<number, number>();
   private readonly m: number;
   private readonly side: number;
 
-  constructor(readonly t: TerrainTiles, data: ArrayBufferLike, byteOffset = 0) {
+  /** `data` is the unzipped file. */
+  constructor(readonly t: TerrainTiles, data: Uint8Array) {
     this.m = t.n + 1;
     this.side = t.cell * t.n;
-    const count = t.index.length * this.m * this.m;
-    if (data.byteLength - byteOffset < count * 3) throw new Error(`${t.file} is incomplete`);
-    // Uint16Array needs an even offset, which a file read into a shared buffer may not have.
-    this.heights = byteOffset % 2 ? new Uint16Array(data.slice(byteOffset, byteOffset + count * 2)) : new Uint16Array(data, byteOffset, count);
-    this.covers = new Uint8Array(data, byteOffset + count * 2, count);
+    const { m } = this, count = t.index.length * m * m;
+    if (data.length !== count * 3) throw new Error(`${t.file} is incomplete`);
+    const h = (this.heights = new Uint16Array(count));
+    for (let i = 0; i < count; i++) {
+      const col = i % m, before = col ? h[i - 1]! : i % (m * m) ? h[i - m]! : 0;
+      h[i] = before + data[i]! + (data[count + i]! << 8); // wraps at 65536, as written
+    }
+    this.covers = data.subarray(count * 2);
     t.index.forEach(([i, j], k) => this.at.set(i * 4096 + j, k));
   }
 
