@@ -3,6 +3,8 @@
  * "Go to" places, settings, member chip, fading controls help. Popovers close on Esc or a click
  * outside, and never steal keys from walking.
  */
+import { escapeHtml } from "./html";
+import { listPlaces } from "./places";
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
 export interface WorldCard {
@@ -80,21 +82,14 @@ export function setupUi(o: {
   // Go to: places in this world, grouped.
   const list = $("goto-list");
   const search = $<HTMLInputElement>("goto-search");
-  search.oninput = () => {
-    const q = search.value.trim().toLowerCase();
-    list.querySelectorAll<HTMLElement>("button").forEach((b) => (b.hidden = !!q && !b.textContent!.toLowerCase().includes(q)));
-  };
   search.addEventListener("keydown", (e) => e.stopPropagation());
   if (!o.places.length) $("goto-btn").style.display = "none";
-  list.innerHTML = o.places.map((p, i) => `<button data-i="${i}"><span>${escapeHtml(p.label)}</span><small>${escapeHtml(p.group)}</small></button>`).join("");
-  list.onclick = (e) => {
-    const b = (e.target as HTMLElement).closest<HTMLButtonElement>("button");
-    const p = o.places[Number(b?.dataset.i)];
-    if (!p) return;
+  const filter = listPlaces(list, o.places, (p) => `<span>${escapeHtml(p.label)}</span>`, (p) => {
     closeAll();
     p.go();
     $("c").focus();
-  };
+  });
+  search.oninput = () => filter(search.value);
 
   // Settings: quality is a reload (it sizes buffers and shadow maps up front).
   const params = new URLSearchParams(location.search);
@@ -149,7 +144,4 @@ export function setButton(id: string, label: string, on: boolean) {
 
 function initials(name: string) {
   return name.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("") || "·";
-}
-function escapeHtml(t: string) {
-  return t.replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]!);
 }

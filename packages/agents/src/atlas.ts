@@ -4,12 +4,13 @@
  * places, ground heights and, where a real town is mapped, a street graph to walk. Islands without
  * one yet are on the archipelago map (presence room "map", positions as lat/lng).
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
+import { gunzipSync } from "node:zlib";
 import { HUB_ARCHIPELAGO, type Island } from "@emerald-city/archipelago";
 import { placesOf, StreetGraph, type Place } from "./nav";
-import { terrainHeight, type OsmTown, type WorldManifest } from "@emerald-city/world";
+import { groundHeight, matchVenues, TileGround, type OsmTown, type Venue, type WorldManifest } from "@emerald-city/world";
 
 export interface WorldInfo {
   slug: string;
@@ -42,18 +43,31 @@ export function loadWorld(slug: string, dir = dataDir()): WorldInfo | null {
     const raw = readFileSync(join(dir, w.terrain.heightmap));
     const h = new Uint16Array(raw.buffer, raw.byteOffset, raw.byteLength / 2);
     const t = w.terrain;
-    ground = (x, z) => terrainHeight(t, h, x, z);
+    const tiles = t.tiles ? new TileGround(t.tiles, gunzipSync(readFileSync(join(dir, t.tiles.file)))) : null;
+    ground = (x, z) => groundHeight(t, h, tiles, x, z);
   }
   let streets: StreetGraph | null = null;
+  const places = placesOf(w);
   if (w.osm) {
     const town = JSON.parse(readFileSync(join(dir, w.osm), "utf8")) as OsmTown;
     streets = StreetGraph.fromTown(town);
+    // Houses along the Promenade in Annual Meeting week: the same names people see over the doors.
+    const list = join(dir, `${slug}-venues.json`);
+    if (existsSync(list)) {
+      const { venues } = JSON.parse(readFileSync(list, "utf8")) as { venues: Venue[] };
+      const byId = new Map(town.buildings.map((b) => [b.id, b]));
+      for (const [id, hosted] of matchVenues(town.buildings, venues.filter((v) => v.year >= 2027))) {
+        const ring = byId.get(id)!.ring;
+        const [x, z] = streets.onStreet([ring.reduce((t, p) => t + p[0], 0) / ring.length, ring.reduce((t, p) => t + p[1], 0) / ring.length]);
+        for (const v of hosted) places.push({ id: `venue:${v.name}`, label: /^Promenade/.test(v.at) ? `${v.name} · ${v.at}` : v.name, x, z, kind: "landmark" });
+      }
+    }
   }
   return {
     slug,
     name: w.name,
     room: `world:${slug}`,
-    places: placesOf(w),
+    places,
     arrival: { x: w.defaultSpawn.position.x, z: w.defaultSpawn.position.z, heading: w.defaultSpawn.rotationY ?? 0 },
     ground,
     streets,

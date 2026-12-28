@@ -41,7 +41,7 @@ PAVILIONS = [
     {"id": "hub-agent", "kind": "agent", "label": "The AGENT · Promenade 107", "street": "Promenade", "number": "107",
      "size": [13, 10], "at": [-231, -122], "yaw": 3.1416, "door": "+z", "gap": 5},  # between Promenade 105 and 107, facing the street
     {"id": "hub-techlodge", "kind": "techlodge", "label": "Hub Culture Techlodge · Promenade 95", "street": "Promenade", "number": "95",
-     "size": [18, 13], "at": [-507, -133], "yaw": 1.5708, "door": "+x", "gap": 2},  # corner lawn at Scalettastrasse, entrance to the Promenade
+     "size": [13.5, 16.1], "at": [-502.25, -133.25], "yaw": 0, "door": "-x", "gap": 2},  # corner lawn at Scalettastrasse, placed from the plans' street section
 ]
 # Where visitors arrive: beside this pavilion, facing it.
 ARRIVAL_AT = "hub-icon"

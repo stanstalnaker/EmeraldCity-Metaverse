@@ -13,12 +13,13 @@ import {
   Texture,
   TransformNode,
   Vector3,
-  VertexBuffer,
   VertexData,
   type AbstractMesh,
 } from "@babylonjs/core";
 import "@babylonjs/loaders/glTF";
-import { portalFacing, terrainGrid, terrainHeight, type GeneratedCity, type InstanceBatch, type Placement, type Portal, type WorldManifest, type WorldMaterial } from "@emerald-city/world";
+import earcut from "earcut";
+import { gunzipSync } from "fflate";
+import { groundHeight, inHeightmap, portalFacing, terrainGrid, TileGround, type GeneratedCity, type InstanceBatch, type Landmark, type Placement, type Portal, type WorldManifest, type WorldMaterial } from "@emerald-city/world";
 
 /**
  * Builds the landscape for worlds that have one (Davos, Bermuda, partner islands): terrain from a
@@ -33,6 +34,9 @@ export interface Landscape {
   /** Height of the terrain mesh itself (it uses every other heightmap sample), for things laid on it. */
   surfaceAt(x: number, z: number): number | null;
   portals: Portal[];
+  /** Fine ground tiles, where the world has them, and the material they share with the terrain. */
+  tiles: TileGround | null;
+  groundMaterial: StandardMaterial | null;
 }
 
 const smooth = (a: number, b: number, x: number) => {
@@ -40,14 +44,18 @@ const smooth = (a: number, b: number, x: number) => {
   return t * t * (3 - 2 * t);
 };
 
-export async function buildLandscape(scene: Scene, world: WorldManifest, heightmapUrl: string | null, assetBase: string): Promise<Landscape> {
+export async function buildLandscape(scene: Scene, world: WorldManifest, heightmapUrl: string | null, assetBase: string, tilesUrl: string | null = null): Promise<Landscape> {
   const out: AbstractMesh[] = [];
   let heights: Uint16Array | null = null;
+  let tiles: TileGround | null = null;
+  let groundMaterial: StandardMaterial | null = null;
   const t = world.terrain;
 
   // ---- Terrain
   if (t && heightmapUrl) {
-    heights = new Uint16Array(await (await fetch(heightmapUrl)).arrayBuffer());
+    const [hb, tb] = await Promise.all([fetch(heightmapUrl).then((r) => r.arrayBuffer()), t.tiles && tilesUrl ? fetch(tilesUrl).then((r) => r.arrayBuffer()) : null]);
+    heights = new Uint16Array(hb);
+    if (tb) tiles = new TileGround(t.tiles!, gunzipSync(new Uint8Array(tb)));
     const step = t.resolution > 600 ? 2 : 1; // ~263k vertices for 1025² heightmaps
     const n = Math.floor((t.resolution - 1) / step) + 1;
     const positions = new Float32Array(n * n * 3);
@@ -64,13 +72,14 @@ export async function buildLandscape(scene: Scene, world: WorldManifest, heightm
         const hc = t.layout === "unity" ? t.resolution - 1 - r * step : c * step;
         const y = (heights[hr * t.resolution + hc]! / 65535) * t.height + t.origin[1];
         positions.set([x, y, z], k * 3);
-        uvs.set([c / (n - 1), r / (n - 1)], k * 2);
+        uvs.set([x / 70, z / 70], k * 2);
       }
     }
     const indices: number[] = [];
     for (let r = 0; r < n - 1; r++)
       for (let c = 0; c < n - 1; c++) {
         const a = r * n + c, b = a + 1, d = a + n, e = d + 1;
+        if (tiles && t.tiles!.over && tiles.tileAt((positions[a * 3]! + positions[e * 3]!) / 2, (positions[a * 3 + 2]! + positions[e * 3 + 2]!) / 2) >= 0) continue; // drawn by the fine tiles
         indices.push(a, d, b, b, d, e); // clockwise seen from above (Babylon is left-handed)
       }
     const normals: number[] = [];
@@ -94,8 +103,8 @@ export async function buildLandscape(scene: Scene, world: WorldManifest, heightm
       } else {
         const water = env?.water?.[0]?.center[1] ?? 0;
         const sand = smooth(water + 1.6, water + 0.4, y);
-        const grass: [number, number, number] = [0.3, 0.42, 0.18];
-        const sandC: [number, number, number] = [0.86, 0.79, 0.62];
+        const grass: [number, number, number] = [0.35, 0.47, 0.2];
+        const sandC: [number, number, number] = [0.96, 0.77, 0.69]; // pink sand
         col = grass.map((g, i) => g * (1 - sand) + sandC[i]! * sand) as [number, number, number];
       }
       colors.set([...col, 1], k * 4);
@@ -111,9 +120,9 @@ export async function buildLandscape(scene: Scene, world: WorldManifest, heightm
     const mat = new StandardMaterial("terrain-mat", scene);
     mat.diffuseColor = Color3.White();
     // Meadow detail: soft patches and grass speckle tiled every ~70 m, so the ground stops reading as paint.
-    mat.diffuseTexture = meadowTexture(scene, t.size[0] / 70, t.size[1] / 70);
+    mat.diffuseTexture = meadowTexture(scene, 1, 1);
     mat.specularColor = new Color3(0.05, 0.05, 0.05);
-    ground.material = mat;
+    ground.material = groundMaterial = mat;
     ground.receiveShadows = true;
     ground.isPickable = true;
     ground.freezeWorldMatrix();
@@ -121,35 +130,62 @@ export async function buildLandscape(scene: Scene, world: WorldManifest, heightm
   }
   const groundAt = (x: number, z: number) => {
     if (!t || !heights) return null;
-    if (x < t.origin[0] || z < t.origin[2] || x > t.origin[0] + t.size[0] || z > t.origin[2] + t.size[1]) return null;
-    return terrainHeight(t, heights, x, z);
+    if (!(tiles && !t.tiles!.over) && !inHeightmap(t, x, z)) return null;
+    return groundHeight(t, heights, tiles, x, z);
   };
 
   // ---- Water
   for (const w of world.environment?.water ?? []) {
-    const disc = MeshBuilder.CreateDisc(`${w.kind}-water`, { radius: w.radius, tessellation: 96 }, scene);
-    disc.rotation.x = Math.PI / 2;
-    disc.position.set(w.center[0], w.center[1], w.center[2]);
+    let disc: Mesh;
+    if (w.ring) {
+      // A lake with its real shoreline, lapping a little under the bank.
+      disc = new Mesh(`${w.kind}-water`, scene);
+      const vd = new VertexData(), [cx, , cz] = w.center;
+      vd.positions = w.ring.flatMap(([x, z]) => [cx + (x - cx) * 1.02, w.center[1], cz + (z - cz) * 1.02]);
+      vd.normals = w.ring.flatMap(() => [0, 1, 0]);
+      vd.uvs = w.ring.flatMap(([x, z]) => [x / 100, z / 100]);
+      vd.indices = earcut(w.ring.flat());
+      vd.applyToMesh(disc);
+    } else {
+      // Rings that widen outwards, kept centred on the viewer: one 26 km triangle underfoot loses so
+      // much depth precision that it covers the shallows and the beach.
+      disc = new Mesh(`${w.kind}-water`, scene);
+      const vd = new VertexData(), pos: number[] = [0, 0, 0], idx: number[] = [], S = 48, radii: number[] = [];
+      for (let r = 12; r < w.radius; r *= 1.7) radii.push(r);
+      radii.push(w.radius);
+      radii.forEach((r, i) => {
+        for (let k = 0; k < S; k++) pos.push(Math.cos((k / S) * Math.PI * 2) * r, 0, Math.sin((k / S) * Math.PI * 2) * r);
+        for (let k = 0; k < S; k++) {
+          const a = 1 + i * S + k, b = 1 + i * S + ((k + 1) % S);
+          if (!i) idx.push(0, a, b);
+          else idx.push(a - S, a, b, a - S, b, b - S);
+        }
+      });
+      vd.positions = pos;
+      vd.normals = pos.map((_, i) => (i % 3 === 1 ? 1 : 0));
+      vd.uvs = pos.flatMap((_, i) => (i % 3 ? [] : [pos[i]! / 100, pos[i + 2]! / 100]));
+      vd.indices = idx;
+      vd.applyToMesh(disc);
+      const sheet = disc, reach = w.radius;
+      if (reach > 5000) {
+        sheet.alwaysSelectAsActiveMesh = true;
+        scene.onBeforeRenderObservable.add(() => {
+          const c = scene.activeCamera;
+          // In steps, never centred exactly: a corner straight under a level camera has no depth.
+          if (c) sheet.position.set(Math.round(c.globalPosition.x / 4) * 4 + 1.37, w.center[1], Math.round(c.globalPosition.z / 4) * 4 + 1.63);
+        });
+      }
+      disc.position.set(w.center[0], w.center[1], w.center[2]);
+    }
     const m = new StandardMaterial("water", scene); // "water" → realistic water in realism.ts
     m.diffuseColor = new Color3(0.05, 0.25, 0.32);
+    m.backFaceCulling = false;
     disc.material = m;
     disc.isPickable = false;
     out.push(disc);
   }
 
-  // ---- Trees (thin instances: one draw call per tree kind)
-  if (world.trees?.instances.length) {
-    const tree = world.trees.kind === "palm" ? makePalm(scene) : makeConifer(scene, world.terrain?.style === "alpine");
-    const mats = new Float32Array(world.trees.instances.length * 16);
-    world.trees.instances.forEach(([x, y, z, s], i) => {
-      const yaw = (i * 2.399) % (Math.PI * 2);
-      Matrix.Compose(new Vector3(s, s * (0.9 + ((i * 7) % 5) * 0.05), s), Quaternion.RotationAxis(Vector3.Up(), yaw), new Vector3(x, y - 0.3, z)).copyToArray(mats, i * 16);
-    });
-    tree.thinInstanceSetBuffer("matrix", mats, 16, true);
-    tree.isPickable = false;
-    tree.alwaysSelectAsActiveMesh = true;
-    out.push(tree);
-  }
+  for (const l of world.landmarks ?? []) out.push(...lighthouse(scene, l));
 
   // ---- Imported Unity shapes
   for (const p of world.primitives ?? []) {
@@ -215,6 +251,7 @@ export async function buildLandscape(scene: Scene, world: WorldManifest, heightm
 
   const surfaceAt = (x: number, z: number) => {
     if (!t || !heights) return null;
+    if (tiles && (t.tiles!.over ? tiles.tileAt(x, z) >= 0 : !inHeightmap(t, x, z))) return groundHeight(t, heights, tiles, x, z);
     const res = t.resolution;
     const step = res > 600 ? 2 : 1;
     const g = terrainGrid(t, x, z);
@@ -228,7 +265,7 @@ export async function buildLandscape(scene: Scene, world: WorldManifest, heightm
       : h(i + 1, j + 1) + (h(i + 1, j) - h(i + 1, j + 1)) * (1 - fc) + (h(i, j + 1) - h(i + 1, j + 1)) * (1 - fr);
     return (raw / 65535) * t.height + t.origin[1];
   };
-  return { meshes: out, groundAt, surfaceAt, portals };
+  return { meshes: out, groundAt, surfaceAt, portals, tiles, groundMaterial };
 }
 
 /** Unit shapes with their bottom at y = 0, matching InstanceBatch transforms. */
@@ -364,67 +401,33 @@ function material(scene: Scene, w: WorldMaterial | undefined, assetBase: string)
   return m;
 }
 
-/** A layered spruce (snow-dusted in the Alps). */
-export function makeConifer(scene: Scene, snowy: boolean): Mesh {
-  const parts: Mesh[] = [];
-  const trunk = MeshBuilder.CreateCylinder("trunk", { height: 3, diameterTop: 0.3, diameterBottom: 0.5, tessellation: 6 }, scene);
-  trunk.position.y = 1.5;
-  parts.push(trunk);
-  const layers = 4;
-  for (let i = 0; i < layers; i++) {
-    const cone = MeshBuilder.CreateCylinder("layer", { height: 5.5 - i * 0.6, diameterTop: 0, diameterBottom: 5.2 - i * 1.1, tessellation: 8 }, scene);
-    cone.position.y = 3.2 + i * 2.7;
-    parts.push(cone);
-  }
-  const tree = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
-  tree.name = "conifer";
-  // Vertex colours: dark green needles with snow on top faces.
-  const pos = tree.getVerticesData(VertexBuffer.PositionKind)!;
-  const nor = tree.getVerticesData(VertexBuffer.NormalKind)!;
-  const col = new Float32Array((pos.length / 3) * 4);
-  for (let v = 0; v < pos.length / 3; v++) {
-    const isTrunk = pos[v * 3 + 1]! < 2.2 && Math.hypot(pos[v * 3]!, pos[v * 3 + 2]!) < 0.4;
-    const up = nor[v * 3 + 1]!;
-    const snow = snowy && !isTrunk ? smooth(0.25, 0.7, up) * 0.85 : 0;
-    const base = isTrunk ? [0.25, 0.17, 0.1] : [0.09, 0.2, 0.11];
-    col.set([...base.map((b) => b * (1 - snow) + 0.95 * snow), 1], v * 4);
-  }
-  tree.setVerticesData(VertexBuffer.ColorKind, col);
-  const m = new StandardMaterial("conifer-mat", scene);
-  m.diffuseColor = Color3.White();
-  m.specularColor = Color3.Black();
-  tree.material = m;
-  return tree;
-}
-
-function makePalm(scene: Scene): Mesh {
-  const parts: Mesh[] = [];
-  const trunk = MeshBuilder.CreateCylinder("palm-trunk", { height: 9, diameterTop: 0.35, diameterBottom: 0.6, tessellation: 8 }, scene);
-  trunk.position.y = 4.5;
-  trunk.rotation.z = 0.08;
-  parts.push(trunk);
-  for (let i = 0; i < 8; i++) {
-    const leaf = MeshBuilder.CreateBox("frond", { width: 0.9, height: 0.06, depth: 4.2 }, scene);
-    const a = (i / 8) * Math.PI * 2;
-    leaf.position.set(Math.sin(a) * 1.9 + 0.35, 8.7, Math.cos(a) * 1.9);
-    leaf.rotation.y = a;
-    leaf.rotation.x = 0.45;
-    parts.push(leaf);
-  }
-  const palm = Mesh.MergeMeshes(parts, true, true, undefined, false, false)!;
-  palm.name = "palm";
-  const pos = palm.getVerticesData(VertexBuffer.PositionKind)!;
-  const col = new Float32Array((pos.length / 3) * 4);
-  for (let v = 0; v < pos.length / 3; v++) {
-    const frond = pos[v * 3 + 1]! > 8.2;
-    col.set(frond ? [0.16, 0.38, 0.12, 1] : [0.45, 0.36, 0.24, 1], v * 4);
-  }
-  palm.setVerticesData(VertexBuffer.ColorKind, col);
-  const m = new StandardMaterial("palm-mat", scene);
-  m.diffuseColor = Color3.White();
-  m.specularColor = Color3.Black();
-  palm.material = m;
-  return palm;
+/** A white tower with its lantern, gallery and keeper's base; St David's wears red bands. */
+function lighthouse(scene: Scene, l: Landmark): Mesh[] {
+  const [x, y, z] = l.position, H = l.height, r = H > 25 ? 3.6 : 2.6;
+  const paint = (name: string, c: Color3, glow = false) => {
+    const m = new StandardMaterial(`lighthouse-${name}`, scene);
+    m.diffuseColor = c;
+    m.specularColor = new Color3(0.1, 0.1, 0.1);
+    if (glow) m.emissiveColor = new Color3(1, 0.85, 0.5);
+    return m;
+  };
+  const white = paint("white", new Color3(0.93, 0.93, 0.9)), red = paint("red", new Color3(0.62, 0.12, 0.1)), light = paint("light", new Color3(1, 0.93, 0.75), true);
+  const out: Mesh[] = [];
+  const ring = (y0: number, y1: number, r0: number, r1: number, m: StandardMaterial, sides = 28) => {
+    const c = MeshBuilder.CreateCylinder("lighthouse", { height: y1 - y0, diameterBottom: r0 * 2, diameterTop: r1 * 2, tessellation: sides }, scene);
+    c.position.set(x, y + (y0 + y1) / 2, z);
+    c.material = m;
+    c.checkCollisions = true;
+    out.push(c);
+  };
+  const at = (t: number) => r * (1 - 0.42 * t), body = H * 0.84;
+  const bands = l.band ? 5 : 1;
+  for (let k = 0; k < bands; k++) ring((k / bands) * body - (k ? 0 : 1), ((k + 1) / bands) * body, at(k / bands), at((k + 1) / bands), l.band && k % 2 ? red : white);
+  ring(body, body + 0.35, r * 0.95, r * 0.95, white); // gallery
+  ring(body + 0.35, body + 0.35 + H * 0.08, r * 0.42, r * 0.42, light, 12);
+  ring(body + 0.35 + H * 0.08, H, r * 0.5, 0.05, l.band ? white : red, 20);
+  ring(-1, 3.2, r * 1.9, r * 1.9, white, 8);
+  return out;
 }
 
 /** Each destination's colour, so a portal hints where it goes before you read the label. */

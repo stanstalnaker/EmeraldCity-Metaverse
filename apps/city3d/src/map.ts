@@ -7,6 +7,8 @@
  *  - On top: portals (with where they go), Hub Culture pavilions, landmarks and properties, other
  *    people and agents, and you (an arrow pointing the way you face). Click a marker to go there.
  */
+import { escapeHtml } from "./html";
+import { listPlaces } from "./places";
 import type { UniversalCamera } from "@babylonjs/core";
 import type { OsmTown } from "@emerald-city/world";
 
@@ -15,6 +17,8 @@ export interface MapMarker {
   x: number;
   z: number;
   kind: "portal" | "pavilion" | "landmark" | "property" | "stop";
+  /** Heading in the list; by kind when left out. */
+  group?: string;
   /** Icon image for the list (Emerald City's legacy icons), optional. */
   icon?: string;
   go: () => void;
@@ -27,6 +31,8 @@ export interface MapSetup {
   baseImage?: string;
   ground?: ((x: number, z: number) => number | null) | null;
   waterY?: number | null;
+  /** Who made the map data; shown under the map. */
+  credits?: string;
   town?: OsmTown | null;
   markers: MapMarker[];
   /** Terrain palette: alpine (meadow, rock, snow) or tropical (sand, green, rock). */
@@ -111,7 +117,7 @@ export function setupMap(o: MapSetup) {
     img.src = o.baseImage;
   } else if (o.ground) {
     // Shaded relief: sea and lakes below the water line, meadow to rock to snow above it.
-    const N = 180, cell = SIZE / N;
+    const N = o.waterY != null ? 450 : 225, cell = SIZE / N;
     const hs: number[] = [];
     let lo = Infinity, hi = -Infinity;
     for (let j = 0; j < N; j++)
@@ -155,7 +161,10 @@ export function setupMap(o: MapSetup) {
       ctx.arc(px(p.x), py(p.z), 4, 0, Math.PI * 2);
       ctx.fill();
     }
-    ctx.font = "600 13px Inter, system-ui, sans-serif";
+    // The picture is shrunk to fit: size the names so they read at 12 px on any screen, one below the other.
+    const zoom = SIZE / (canvas.clientWidth || SIZE), text = Math.round(12 * Math.max(1, zoom));
+    ctx.font = `600 ${text}px Inter, system-ui, sans-serif`;
+    const taken: [number, number, number][] = [];
     for (const m of o.markers) {
       const x = px(m.x), y = py(m.z);
       if (x < -20 || y < -20 || x > SIZE + 20 || y > SIZE + 20) continue;
@@ -179,7 +188,16 @@ export function setupMap(o: MapSetup) {
         ctx.stroke();
       }
       const show = m.kind === "portal" || m.kind === "pavilion" || m === hovered;
-      if (show) label(m.label, x + 11, y + 4, m.kind === "portal" ? COLOURS.portal : "#eaf2ff");
+      if (!show) continue;
+      const name = m.label.replace(/ · .*/, ""), w = ctx.measureText(name).width;
+      const lx = Math.min(x + 11, SIZE - w - 4);
+      let ly = y + 4;
+      for (let clash = true; clash; ) {
+        clash = taken.some(([tx, ty, tw]) => Math.abs(ty - ly) < text && lx < tx + tw && tx < lx + w);
+        if (clash) ly += text * 0.5;
+      }
+      taken.push([lx, ly, w]);
+      label(name, lx, ly, m.kind === "portal" ? COLOURS.portal : "#eaf2ff");
     }
     // You: an arrow the way you face.
     const c = o.camera;
@@ -235,17 +253,18 @@ export function setupMap(o: MapSetup) {
   };
 
   // ---- the list beside the map
-  const order: MapMarker["kind"][] = ["portal", "pavilion", "stop", "landmark", "property"];
-  const listed = [...o.markers].sort((a, z) => order.indexOf(a.kind) - order.indexOf(z.kind));
-  $("map-stops").innerHTML = listed
-    .map((m, i) => `<button data-i="${i}" title="Go to ${esc(m.label)}">${m.icon ? `<img src="${m.icon}" alt="">` : `<i class="map-dot ${m.kind}"></i>`}<span>${esc(m.label)}</span></button>`)
-    .join("");
-  $("map-stops").onclick = (e) => {
-    const btn = (e.target as HTMLElement).closest("button");
-    if (!btn) return;
+  if (o.credits && !document.getElementById("map-credits")) {
+    const p = document.createElement("p");
+    p.id = "map-credits";
+    p.textContent = o.credits;
+    p.style.cssText = "font-size:11px;line-height:1.4;opacity:.65;margin:14px 0 0";
+    $("map-stops").after(p);
+  }
+  const heading = { portal: "Portals", pavilion: "Hub Culture", stop: "Places", landmark: "Landmarks", property: "Properties" };
+  listPlaces($("map-stops"), o.markers.map((m) => ({ ...m, group: m.group ?? heading[m.kind] })), (m) => `${m.icon ? `<img src="${escapeHtml(m.icon)}" alt="">` : `<i class="map-dot ${m.kind}"></i>`}<span>${escapeHtml(m.label)}</span>`, (m) => {
     close();
-    listed[Number(btn.dataset.i)]!.go();
-  };
+    m.go();
+  });
 
   let timer: ReturnType<typeof setInterval> | null = null;
   const nearest = () => {
@@ -276,5 +295,3 @@ export function setupMap(o: MapSetup) {
   });
   return { open, close };
 }
-
-const esc = (t: string) => t.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);

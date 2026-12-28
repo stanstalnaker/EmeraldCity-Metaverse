@@ -17,6 +17,7 @@
     "@emerald-city/core": "workspace:*",
     "@emerald-city/world": "workspace:*",
     "earcut": "3.2.4",
+    "fflate": "^0.8.4",
     "livekit-client": "^2.23.0"
   },
   "devDependencies": {

@@ -75,6 +75,8 @@ export interface TeleportDestination {
   position: Vec3;
   /** "kiosk" = arrival kiosk, "lift" = lift floor buttons, "other". */
   group: "kiosk" | "lift" | "other";
+  /** Heading it is listed under ("Beaches"); Hub Culture's own places come first anyway. */
+  theme?: string;
   /** Direction to face on arrival (radians), when it matters (e.g. facing a building). */
   rotationY?: number;
 }
@@ -128,14 +130,58 @@ export interface Terrain {
   /** Real elevation of y=0, when the terrain is real. */
   base?: number;
   style: "alpine" | "tropical" | "temperate";
+  /** Fine ground in square tiles, where it matters (a town, an island's coast). */
+  tiles?: TerrainTiles;
 }
+
+/**
+ * Fine ground tiles in one gzipped file. Unzipped, for every tile in `index` there are (n+1)² heights
+ * (rows south to north, columns west to east) and then, for every tile, (n+1)² uint8 ground covers.
+ * Each height is a uint16 difference from the one before it in its row (or, first in a row, from the
+ * row before); all low bytes come first, then all high bytes. scripts/tilefile.py writes it.
+ */
+export interface TerrainTiles {
+  file: string;
+  /** Metres between samples, and cells along a tile's side. */
+  cell: number;
+  n: number;
+  /** World x, z of tile (0, 0)'s south-west corner. */
+  origin: [number, number];
+  /** Height of the value 0, and metres from there to 65535. */
+  base: number;
+  height: number;
+  /** true: tiles win over the heightmap. false: the heightmap wins inside its own square. */
+  over: boolean;
+  /** Column, row of each stored tile. */
+  index: [number, number][];
+}
+
+/** What grows or lies on the ground, per tile sample. */
+export const COVER = { GRASS: 0, SAND: 1, WOOD: 2, ROCK: 3, LAWN: 4, PAVED: 5, FIELD: 6 } as const;
 
 export interface WorldEnvironment {
   style: "alpine" | "tropical" | "temperate";
   snowline?: number;
   treeline?: number;
   fog?: number;
-  water?: { kind: "lake" | "ocean"; center: [number, number, number]; radius: number }[];
+  water?: { kind: "lake" | "ocean"; center: [number, number, number]; radius: number; /** Real shoreline, for lakes. */ ring?: [number, number][] }[];
+}
+
+/** A structure drawn in code because everyone knows its shape. */
+export interface Landmark {
+  kind: "lighthouse";
+  label: string;
+  position: [number, number, number];
+  height: number;
+  /** Red bands. */
+  band?: boolean;
+}
+
+/** Who hosts where in an event week: `at` is a building's address or name in the town data. */
+export interface Venue {
+  name: string;
+  at: string;
+  year: number;
 }
 
 export interface Portal {
@@ -200,6 +246,7 @@ export interface WorldManifest {
   osm?: string;
   /** Glass villas built in code (Emerald City's deluxe lots), replacing the 2017 type-4 houses. */
   villas?: { id: string; position: [number, number, number]; rotationY: number; pool: [number, number] }[];
+  landmarks?: Landmark[];
   /** Hub Culture pavilions (hubicon.co) standing in this world, by the address they're next to. */
   pavilions?: Pavilion[];
   models: WorldModel[];
@@ -254,6 +301,85 @@ export function terrainHeight(t: Terrain, heights: Uint16Array, x: number, z: nu
   return (raw / 65535) * t.height + t.origin[1];
 }
 
+/** Reads a world's fine ground tiles; the same for the 3D city and for agents walking in it. */
+export class TileGround {
+  private readonly heights: Uint16Array;
+  readonly covers: Uint8Array;
+  private readonly at = new Map<number, number>();
+  private readonly m: number;
+  private readonly side: number;
+
+  /** `data` is the unzipped file. */
+  constructor(readonly t: TerrainTiles, data: Uint8Array) {
+    this.m = t.n + 1;
+    this.side = t.cell * t.n;
+    const { m } = this, count = t.index.length * m * m;
+    if (data.length !== count * 3) throw new Error(`${t.file} is incomplete`);
+    const h = (this.heights = new Uint16Array(count));
+    for (let i = 0; i < count; i++) {
+      const col = i % m, before = col ? h[i - 1]! : i % (m * m) ? h[i - m]! : 0;
+      h[i] = before + data[i]! + (data[count + i]! << 8); // wraps at 65536, as written
+    }
+    this.covers = data.subarray(count * 2);
+    t.index.forEach(([i, j], k) => this.at.set(i * 4096 + j, k));
+  }
+
+  /** The tile holding a point, or -1. */
+  tileAt(x: number, z: number): number {
+    const i = Math.floor((x - this.t.origin[0]) / this.side), j = Math.floor((z - this.t.origin[1]) / this.side);
+    return i < 0 || j < 0 || j >= 4096 ? -1 : (this.at.get(i * 4096 + j) ?? -1);
+  }
+
+  /** Height of one sample of tile k. */
+  sample(k: number, row: number, col: number): number {
+    return (this.heights[(k * this.m + row) * this.m + col]! / 65535) * this.t.height + this.t.base;
+  }
+
+  /** Height on the drawn triangles, or null where there is no tile. */
+  height(x: number, z: number): number | null {
+    const k = this.tileAt(x, z);
+    if (k < 0) return null;
+    const [r, c, fr, fc] = this.locate(k, x, z);
+    const b = this.sample(k, r, c + 1), d = this.sample(k, r + 1, c);
+    if (fr + fc <= 1) {
+      const a = this.sample(k, r, c);
+      return a + (b - a) * fc + (d - a) * fr;
+    }
+    const e = this.sample(k, r + 1, c + 1);
+    return e + (d - e) * (1 - fc) + (b - e) * (1 - fr);
+  }
+
+  /** Ground cover (see COVER), or -1 where there is no tile. */
+  cover(x: number, z: number): number {
+    const k = this.tileAt(x, z);
+    if (k < 0) return -1;
+    const [r, c, fr, fc] = this.locate(k, x, z);
+    return this.covers[(k * this.m + r + (fr > 0.5 ? 1 : 0)) * this.m + c + (fc > 0.5 ? 1 : 0)]!;
+  }
+
+  private locate(k: number, x: number, z: number): [number, number, number, number] {
+    const { index, origin, cell, n } = this.t, [i, j] = index[k]!;
+    const u = (x - origin[0] - i * this.side) / cell, v = (z - origin[1] - j * this.side) / cell;
+    const c = Math.min(Math.max(Math.floor(u), 0), n - 1), r = Math.min(Math.max(Math.floor(v), 0), n - 1);
+    return [r, c, v - r, u - c];
+  }
+}
+
+/** Whether a point is inside the heightmap's square. */
+export function inHeightmap(t: Terrain, x: number, z: number): boolean {
+  return x >= t.origin[0] && z >= t.origin[2] && x <= t.origin[0] + t.size[0] && z <= t.origin[2] + t.size[1];
+}
+
+/** Ground height anywhere in a world: from its fine tiles or its heightmap, whichever rules there. */
+export function groundHeight(t: Terrain, heights: Uint16Array, tiles: TileGround | null, x: number, z: number): number {
+  if (tiles && (tiles.t.over || !inHeightmap(t, x, z))) {
+    const y = tiles.height(x, z);
+    if (y !== null) return y;
+    if (!tiles.t.over) return tiles.t.base; // open sea
+  }
+  return terrainHeight(t, heights, x, z);
+}
+
 /**
  * A real town from OpenStreetMap (packages/world/scripts/build-osm-town.py), in the world's metric
  * frame: x east, z north. Map data © OpenStreetMap contributors, ODbL.
@@ -265,6 +391,17 @@ export interface OsmTown {
   roads: { c: string; w: number; p: [number, number][]; bridge?: 1 }[];
   rail: [number, number][][];
   rivers: { w: number; p: [number, number][] }[];
+  pools?: [number, number][][];
+  piers?: [number, number][][];
+}
+
+/** Surveyed walls and roof planes, in decimetres from `o` ([x, y, z] in metres). */
+export interface MeasuredShape {
+  o: [number, number, number];
+  /** Roof planes: outline, then any holes, each as flat x, z, y triples. */
+  r: number[][][];
+  /** Walls, outside on the right going from 0 to 1: x0, z0, x1, z1, top0, top1 and, where it stops above the ground, bottom. */
+  w: number[][];
 }
 
 export interface OsmBuilding {
@@ -279,11 +416,13 @@ export interface OsmBuilding {
   addr?: string;
   /** Set on Hub Culture pavilions (their id). */
   hub?: string;
+  /** Its real shape, where a survey has it. */
+  m?: MeasuredShape;
 }
 
 /**
  * A Hub Culture pavilion: the ICON (timber, on stilts), its sibling the AGENT (glass, LED band), or
- * the Techlodge (placeholder lodge until its design is in).
+ * the Techlodge (timber hall on posts, from the architect's plans).
  */
 export interface Pavilion {
   id: string;
@@ -333,5 +472,18 @@ export function villaAddresses(world: WorldManifest): Map<string, string> {
   [...(world.villas ?? [])]
     .sort((a, b) => Number(a.id.replace(/\D/g, "")) - Number(b.id.replace(/\D/g, "")))
     .forEach((v, i) => out.set(v.id, `${String(i + 1).padStart(3, "0")} ${VILLA_STREET}`));
+  return out;
+}
+
+/** Match venue addresses ("Promenade 95") or building names to the town's buildings. */
+export function matchVenues(buildings: OsmBuilding[], venues: Venue[]): Map<number, Venue[]> {
+  const norm = (t: string) => t.toLowerCase().replace(/\s+/g, " ").trim();
+  const by = new Map<string, OsmBuilding>();
+  for (const b of buildings) for (const k of [b.addr, b.name]) if (k && !by.has(norm(k))) by.set(norm(k), b);
+  const out = new Map<number, Venue[]>();
+  for (const v of venues) {
+    const b = by.get(norm(v.at));
+    if (b) (out.get(b.id) ?? out.set(b.id, []).get(b.id)!).push(v);
+  }
   return out;
 }

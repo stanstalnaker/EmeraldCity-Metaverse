@@ -110,7 +110,9 @@
       .world .go { font: 600 11px Montserrat, sans-serif; letter-spacing: .14em; text-transform: uppercase; color: var(--emerald-hi); }
       #goto { bottom: 74px; left: 50%; transform: translateX(-50%); max-height: 60vh; overflow: auto; }
       #goto.open { animation: none; }
-      #goto-list { display: grid; gap: 4px; }
+      [hidden] { display: none !important; }
+      #goto-list section { display: grid; gap: 4px; }
+      #goto-list h4, #map-stops h4 { grid-column: 1 / -1; margin: 12px 0 2px; font: 700 11px Inter, sans-serif; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
       #goto-list button { text-align: left; padding: 9px 11px; border-radius: 9px; border: 0; background: transparent; display: flex; justify-content: space-between; gap: 12px; }
       #goto-list button:hover { background: rgba(255,255,255,.07); }
       #goto-list button small { color: var(--muted); }
@@ -125,7 +127,6 @@
       /* Overlays */
       .overlay { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(3,7,20,.78); backdrop-filter: blur(6px); z-index: 20; padding: 16px; }
       #map .box { position: relative; display: flex; gap: 16px; max-width: 96vw; max-height: 90vh; padding: 16px; }
-      #map-stops { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; align-content: center; }
       #map-stops button { background: rgba(255,255,255,.05); border: 1px solid var(--line); border-radius: 10px; padding: 7px; }
       #map-stops img { height: 26px; display: block; }
       .close { position: absolute; top: 10px; right: 10px; }
@@ -259,7 +260,7 @@
       .profile-links a:hover { background: rgba(255,255,255,.06); }
       .muted { color: var(--muted); font-size: 13px; } .small { font-size: 12px; }
       /* Map */
-      #map .box { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(260px, 420px); gap: 22px; width: min(1100px, 96vw); max-height: 90vh; padding: 22px; }
+      #map .box { display: grid; grid-template-rows: minmax(0, 1fr); grid-template-columns: minmax(260px, 1fr) minmax(260px, 420px); gap: 22px; width: min(1100px, 96vw); max-height: 90vh; padding: 22px; }
       .map-left { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
       .map-title { margin: 2px 0 0; font: 800 22px Montserrat, sans-serif; letter-spacing: .08em; text-transform: uppercase; }
       #map-canvas { width: min(100%, 64vh); height: auto; aspect-ratio: 1 / 1; flex: none; border-radius: 12px; background: #02060f; align-self: center; }
@@ -268,7 +269,8 @@
       .map-dot.pavilion { border-radius: 3px; background: #00a58f; }
       .map-dot.property { background: #1668bd; }
       .map-right { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
-      #map-stops { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; overflow-y: auto; align-content: start; }
+      #map-stops { overflow-y: auto; }
+      #map-stops section { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
       #map-stops button { display: flex; align-items: center; gap: 10px; padding: 10px; text-align: left; background: rgba(255,255,255,.04); border: 1px solid var(--line); border-radius: 12px; font: 600 13px Inter, sans-serif; }
       #map-stops button:hover { border-color: rgba(79,227,204,.5); background: rgba(0,165,143,.1); }
       #map-stops button.near { border-color: var(--emerald); }
@@ -296,7 +298,7 @@
       .phone .pop, .phone #goto, .phone .sheet { top: auto; left: 8px; right: 8px; bottom: calc(max(var(--bar), var(--kb) + 0px) + 8px); width: auto; max-width: none; transform: none; max-height: min(62dvh, calc(100dvh - var(--kb) - var(--bar) - 70px)); overflow-y: auto; overscroll-behavior: contain; z-index: 15; background: var(--glass-strong); }
       .phone .sheet { height: 62dvh; overflow: hidden; }
       .phone #goto.open { display: flex; flex-direction: column; overflow: hidden; animation: rise .18s ease-out; }
-      .phone #goto-list { overflow-y: auto; } .phone #goto-list button { padding: 13px 11px; } .phone #goto-list button[hidden] { display: none; }
+      .phone #goto-list { overflow-y: auto; } .phone #goto-list button { padding: 13px 11px; }
       .phone #goto > * { flex: none; } .phone #goto > #goto-list { flex: 0 1 auto; }
       .phone #goto-map { display: flex; justify-content: center; margin-bottom: 8px; height: 44px; }
       .phone .btn.mini { height: 38px; } .phone .seg2 button { padding: 11px 8px; } .phone .seg button { padding: 10px 12px; } .phone .sheet .close { width: 42px; height: 42px; }
@@ -342,7 +344,7 @@
         .phone .pop, .phone #goto, .phone .sheet, .phone #chat.open, .phone #dm { left: auto; width: min(400px, 56vw); }
         .phone .pop, .phone .sheet { height: auto; max-height: calc(100dvh - var(--bar) - 24px); } .phone .sheet, .phone #chat.open { height: calc(100dvh - max(var(--bar), var(--kb)) - 20px); }
         .phone #stick { width: 104px; height: 104px; }
-        .touch #pad { flex-direction: row; } .phone #map .box { display: grid; grid-template-columns: 1fr 1fr; padding-right: 70px; } .phone .map-right { margin-top: 0; }
+        .touch #pad { flex-direction: row; } .phone #map .box { display: grid; grid-template-rows: auto; grid-template-columns: 1fr 1fr; padding-right: 70px; } .phone .map-right { margin-top: 0; }
       }
     </style>
   </head>
