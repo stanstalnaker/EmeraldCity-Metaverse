@@ -4,6 +4,7 @@ import { CityAgent } from "@emerald-city/agents";
 import type { Property, ServerMessage } from "@emerald-city/core";
 import { devResolver } from "@emerald-city/presence/src/identity";
 import { startPresenceServer } from "@emerald-city/presence/src/server";
+import { ZekeError } from "@emerald-city/zeke-client";
 import { startZekeHost } from "./host";
 
 const PORT = 18799;
@@ -79,5 +80,55 @@ describe("Zeke host", () => {
     expect(answer).toMatchObject({ text: "Zeke says: Zeke, where is the bar? @ City Hall" });
     expect(ask.mock.calls.some(([c]) => (c as { message: string }).message === "hey everyone")).toBe(false);
     ws.close();
+  });
+});
+
+describe("Zeke's brain failing", () => {
+  const visitor = { kind: "human" as const, hubId: 7, displayName: "Ana", avatar: null };
+  type Handler = (from: typeof visitor, body: { text: string; room?: string }) => Promise<{ text: string; declined?: boolean }>;
+  /** A host on a stand-in agent, so each test controls exactly what his brain does. */
+  function host(brain: ReturnType<typeof vi.fn>, answerWithinMs?: number) {
+    let handler!: Handler;
+    const agent = { onRequest: (h: Handler) => void (handler = h), on: () => agent, off: () => agent, membersOf: () => [], say: vi.fn() };
+    const log = vi.fn();
+    startZekeHost({ agent: agent as never, zeke: { ask: brain as never }, rooms: [], retryDelayMs: 1, answerWithinMs, log });
+    return { ask: (text: string) => handler(visitor, { text }), log };
+  }
+  const ok = { text: "Hello Ana", threadId: "t-1" };
+
+  it("tries once more when the first call fails, so the visitor just gets the answer", async () => {
+    const brain = vi.fn().mockRejectedValueOnce(new TypeError("fetch failed", { cause: Object.assign(new Error("x"), { code: "ECONNRESET" }) })).mockResolvedValue(ok);
+    const h = host(brain);
+    expect(await h.ask("hi zeke")).toEqual({ text: "Hello Ana" });
+    expect(brain).toHaveBeenCalledTimes(2);
+    expect(h.log.mock.calls[0]![0]).toContain("ECONNRESET");
+  });
+
+  it("says he's arriving first, then plainly that something is wrong, and starts over once it works", async () => {
+    const brain = vi.fn().mockRejectedValue(new ZekeError("Zeke /chat failed (502)", 502));
+    const h = host(brain);
+    expect(await h.ask("hi")).toMatchObject({ text: expect.stringContaining("just arriving"), declined: true });
+    expect(await h.ask("hi")).toMatchObject({ text: expect.stringContaining("still can't reach"), declined: true });
+    brain.mockResolvedValue(ok);
+    expect(await h.ask("hi")).toEqual({ text: "Hello Ana" });
+    brain.mockRejectedValue(new ZekeError("boom"));
+    expect((await h.ask("hi")).text).toContain("just arriving");
+  });
+
+  it("retries on a new thread when his brain reported the error, and keeps the thread when the connection dropped", async () => {
+    const brain = vi.fn().mockResolvedValueOnce(ok).mockRejectedValueOnce(new TypeError("fetch failed")).mockResolvedValueOnce(ok).mockRejectedValueOnce(new ZekeError("boom")).mockResolvedValueOnce(ok);
+    const h = host(brain);
+    for (const q of ["one", "two", "three"]) await h.ask(q);
+    expect(brain.mock.calls.map((c) => c[0].threadId)).toEqual([undefined, "t-1", "t-1", "t-1", undefined]);
+  });
+
+  it("doesn't retry a refused token, or past the time limit", async () => {
+    const refused = vi.fn().mockRejectedValue(new ZekeError("Zeke /chat failed (401)", 401));
+    await host(refused).ask("hi");
+    expect(refused).toHaveBeenCalledTimes(1);
+
+    const hangs = vi.fn(({ signal }: { signal: AbortSignal }) => new Promise((_, no) => signal.addEventListener("abort", () => no(signal.reason))));
+    expect((await host(hangs, 30).ask("hi")).text).toContain("just arriving");
+    expect(hangs).toHaveBeenCalledTimes(1);
   });
 });

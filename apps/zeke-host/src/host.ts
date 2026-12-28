@@ -1,6 +1,6 @@
 import { isAgent, type Actor, type AgentReplyBody, type AgentRequestBody, type Property } from "@emerald-city/core";
 import type { CityAgent } from "@emerald-city/agents";
-import { buildCityContext, type ZekeClient } from "@emerald-city/zeke-client";
+import { buildCityContext, ZekeError, type ZekeAnswer, type ZekeAsk, type ZekeClient } from "@emerald-city/zeke-client";
 import { travelMode, type TravelRequest } from "@emerald-city/agents";
 import type { ZekeRounds } from "./rounds";
 
@@ -21,6 +21,12 @@ export interface ZekeHostOptions {
   rounds?: ZekeRounds;
   /** World names by room, for greetings ("Welcome to Davos"). */
   worldNames?: Record<string, string>;
+  /** Pause before the one retry when his brain fails on a question. */
+  retryDelayMs?: number;
+  /** The longest a question may take, retry included. Shorter than the city's own wait (people.ts ZEKE_WAIT_MS). */
+  answerWithinMs?: number;
+  /** Where failures are noted (asker and question are never logged). */
+  log?: (line: string) => void;
 }
 
 /**
@@ -38,6 +44,11 @@ export function startZekeHost(o: ZekeHostOptions): { stop: () => void } {
   const greeted = new Map<string, number>();
   /** People who just arrived in a world: Zeke walks over to meet them once he sees where they are. */
   const arriving = new Map<string, number>();
+  const retryDelay = o.retryDelayMs ?? 700;
+  const answerWithin = o.answerWithinMs ?? 40_000;
+  const log = o.log ?? ((line: string) => console.error(line));
+  /** Askers whose last question failed, so a second failure isn't blamed on arriving. */
+  const failed = new Set<number>();
   const propertyCache = new Map<number, { p: Property | null; at: number }>();
 
   const propertyFor = async (room?: string): Promise<Property | null> => {
@@ -50,13 +61,43 @@ export function startZekeHost(o: ZekeHostOptions): { stop: () => void } {
     return p;
   };
 
+  /** Asks his brain, trying once more when the first try fails in a way that may pass (a cold or restarted server). */
+  const askBrain = async (key: string, req: ZekeAsk): Promise<ZekeAnswer> => {
+    const signal = AbortSignal.timeout(answerWithin);
+    try {
+      return await zeke.ask({ ...req, signal });
+    } catch (err) {
+      log(`Zeke's brain failed${signal.aborted ? " (out of time)" : ""}: ${reason(err)}`);
+      if (signal.aborted || !mayPass(err)) throw err;
+      // He answered with an error, so the thread itself may be broken: start a new one.
+      const fresh = err instanceof ZekeError;
+      if (fresh) threads.delete(key);
+      await new Promise((r) => setTimeout(r, retryDelay));
+      try {
+        return await zeke.ask({ ...req, threadId: fresh ? undefined : req.threadId, signal });
+      } catch (again) {
+        log(`Zeke's brain failed again: ${reason(again)}`);
+        throw again;
+      }
+    }
+  };
+
+  /** What he says when his brain can't be reached: first that he's arriving, then plainly that something is wrong. */
+  const sorry = (asker: Actor): string => {
+    if (!failed.has(asker.hubId)) {
+      failed.add(asker.hubId);
+      return "I'm just arriving in the city. Give me a few seconds and ask me again.";
+    }
+    return "I still can't reach my knowledge, sorry. Try me again in a few minutes, or message me on Telegram (@ZekeSI_bot).";
+  };
+
   const askZeke = async (asker: Actor, text: string, room?: string, intent?: string): Promise<string> => {
     // One thread per asker (and room), so follow-ups keep context.
     const key = `${asker.hubId}|${room ?? ""}`;
     const t = threads.get(key);
     const threadId = t && now() - t.at < threadTtl ? t.id : undefined;
     const property = await propertyFor(room);
-    const answer = await zeke.ask({
+    const answer = await askBrain(key, {
       message: text,
       threadId,
       caller: asker.kind,
@@ -69,6 +110,7 @@ export function startZekeHost(o: ZekeHostOptions): { stop: () => void } {
         body: o.rounds && room?.startsWith("world:") ? o.rounds.body(room, asker.hubId) ?? undefined : undefined,
       }),
     });
+    failed.delete(asker.hubId);
     if (answer.threadId) threads.set(key, { id: answer.threadId, at: now() });
     // His brain moves his body with a walk tag (zeke-ai-server prompts/system.py CITY_BODY_GUIDE).
     const { text: said, walk, mode } = takeWalk(answer.text);
@@ -82,9 +124,14 @@ export function startZekeHost(o: ZekeHostOptions): { stop: () => void } {
   };
 
   agent.onRequest(async (from: Actor, body: AgentRequestBody): Promise<AgentReplyBody> => {
-    // Asked from the world (the Ask Zeke box): walk over to them while answering.
-    if (from.kind === "human" && body.room) o.rounds?.attend(body.room, from.hubId);
-    const text = await askZeke(from, body.text, body.room, body.intent);
+    // Asked from the world (the Ask Zeke box): go to them while answering, however far away they are.
+    if (from.kind === "human" && body.room) o.rounds?.attend(body.room, from.hubId, { maxDistance: Infinity });
+    let text: string;
+    try {
+      text = await askZeke(from, body.text, body.room, body.intent);
+    } catch {
+      return { text: sorry(from), declined: true };
+    }
     return text ? { text } : { text: "I don't have an answer for that yet.", declined: true };
   });
 
@@ -109,12 +156,12 @@ export function startZekeHost(o: ZekeHostOptions): { stop: () => void } {
   const onSaid = async (room: string, from: Actor | undefined, text: string) => {
     // Only people, and only when addressed, so agents can't loop Zeke through room chat.
     if (!from || from.kind !== "human" || !/\bzeke\b/i.test(text)) return;
-    o.rounds?.attend(room, from.hubId);
+    o.rounds?.attend(room, from.hubId, { maxDistance: Infinity });
     try {
       const reply = await askZeke(from, text, room);
       if (reply) agent.say(room, reply);
     } catch {
-      agent.say(room, `Sorry ${from.displayName}, I can't reach my knowledge right now.`);
+      agent.say(room, sorry(from));
     }
   };
 
@@ -148,6 +195,19 @@ export function startZekeHost(o: ZekeHostOptions): { stop: () => void } {
       agent.off("left", onLeft);
     },
   };
+}
+
+/** Worth another try: anything but Zeke refusing the call itself (bad token, bad request). */
+function mayPass(err: unknown): boolean {
+  const status = err instanceof ZekeError ? err.status : undefined;
+  return status === undefined || status >= 500 || status === 408 || status === 429;
+}
+
+/** The error with its cause (Node's fetch only says "fetch failed"; the cause has the reason). */
+function reason(err: unknown): string {
+  if (!(err instanceof Error)) return String(err);
+  const cause = err.cause instanceof Error ? ` (${(err.cause as NodeJS.ErrnoException).code ?? err.cause.message})` : "";
+  return `${err.message}${cause}`;
 }
 
 /**

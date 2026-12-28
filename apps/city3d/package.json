@@ -22,6 +22,7 @@
   },
   "devDependencies": {
     "@babylonjs/serializers": "^9.37.0",
+    "@emerald-city/agents": "workspace:*",
     "vite": "^6.0.0"
   }
 }

@@ -6,7 +6,7 @@
  *
  * One presence connection, many rooms: Zeke is in each world at once, as befits an AI.
  */
-import { findByName, HOW_TO_MOVE, Journey, sensibleMode, travelVerb, type TravelMode, type TravelRequest, type XZ } from "@emerald-city/agents";
+import { findByName, HOW_TO_MOVE, indoorMode, Journey, modeToPerson, sensibleMode, TRAVEL, shortOf, travelVerb, type TravelMode, type TravelRequest, type XZ } from "@emerald-city/agents";
 import type { WorldInfo } from "@emerald-city/agents/atlas";
 import type { Actor, Position } from "@emerald-city/core";
 
@@ -85,7 +85,7 @@ interface WorldState {
   trip: Journey | null;
   lift: number;
   /** Where the current trip ends: a stop, or a person (with how he was asked to travel to them). */
-  goal: { stop?: Stop; person?: number; mode?: TravelRequest; /** Asked for: nobody else passing by pulls him away. */ requested?: boolean } | null;
+  goal: { stop?: Stop; person?: number; mode?: TravelRequest; /** Asked for: nobody else passing by pulls him away. */ requested?: boolean; /** When he set out after them. */ since?: number } | null;
   replannedAt: number;
   waitUntil: number;
   announced: Map<string, number>;
@@ -235,7 +235,7 @@ export class ZekeRounds {
       s.goal!.requested ||= requested;
       return true;
     }
-    s.goal = { person: hubId, mode, requested };
+    s.goal = { person: hubId, mode, requested, since: this.now() };
     s.waitUntil = this.now() + (this.o.attendS ?? 180) * 1000;
     this.headFor(s, p);
     return true;
@@ -252,7 +252,10 @@ export class ZekeRounds {
       return;
     }
     const k = (d - 3) / d;
-    s.trip = this.journey(s, [s.at[0] + (p[0] - s.at[0]) * k, s.at[1] + (p[1] - s.at[1]) * k], sensibleMode(s.goal?.mode ?? "auto", d));
+    // Indoors, stop short along the way he walks: short of them in a straight line can be a bench, or the next room.
+    const to: XZ = s.w.indoors(p) ? shortOf(s.w.route(s.at, p), 2) : [s.at[0] + (p[0] - s.at[0]) * k, s.at[1] + (p[1] - s.at[1]) * k];
+    const chasing = (this.now() - (s.goal?.since ?? this.now())) / 1000;
+    s.trip = this.journey(s, to, modeToPerson(s.goal?.mode ?? "auto", d, chasing), true);
   }
 
   /** Advance every world by dt seconds (call ~2x a second). */
@@ -283,6 +286,7 @@ export class ZekeRounds {
           } else if (person !== undefined) {
             // Arrived: now the time with them starts.
             s.waitUntil = now + (this.o.attendS ?? 180) * 1000;
+            if (s.goal!.mode !== "walk") s.goal!.mode = "auto"; // from here he follows whichever way is quickest
             if (p) s.heading = Math.atan2(p[0] - s.at[0], p[1] - s.at[1]);
           }
         }
@@ -292,6 +296,7 @@ export class ZekeRounds {
       if (now < s.waitUntil) {
         // With someone who walked off: follow them.
         if (p && Math.hypot(p[0] - s.at[0], p[1] - s.at[1]) > 15 && now - s.replannedAt > 2000) {
+          s.goal!.since = now;
           this.headFor(s, p);
           continue;
         }
@@ -307,8 +312,10 @@ export class ZekeRounds {
     }
   }
 
-  private journey(s: WorldState, to: XZ, mode: TravelRequest): Journey {
-    return new Journey(s.at, to, mode, (a, b) => (s.w.streets ? s.w.streets.route(a, b) : [a, b]), this.o.speed ?? 1.6);
+  private journey(s: WorldState, to: XZ, mode: TravelRequest, toPerson = false): Journey {
+    const how = s.w.indoors(s.at) || s.w.indoors(to) ? indoorMode(mode, Math.hypot(to[0] - s.at[0], to[1] - s.at[1])) : mode;
+    const pace = this.o.speed ?? 1.6;
+    return new Journey(s.at, to, how, s.w.route, toPerson ? Math.max(pace, TRAVEL.person.walkSpeed) : pace);
   }
 
   private peopleIn(room: string) {

@@ -9,7 +9,8 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { HUB_ARCHIPELAGO, type Island } from "@emerald-city/archipelago";
-import { placesOf, StreetGraph, type Place } from "./nav";
+import { AGENT_PLAN, House, TECHLODGE_PLAN, wayBetween } from "./indoor";
+import { placesOf, StreetGraph, type Place, type XZ } from "./nav";
 import { groundHeight, matchVenues, TileGround, type OsmTown, type Venue, type WorldManifest } from "@emerald-city/world";
 
 export interface WorldInfo {
@@ -20,6 +21,10 @@ export interface WorldInfo {
   arrival: { x: number; z: number; heading: number };
   ground: (x: number, z: number) => number;
   streets: StreetGraph | null;
+  /** The walking way between two points: streets, stairs and round the furniture. */
+  route: (from: XZ, to: XZ) => XZ[];
+  /** Whether a point is inside a house agents can walk into. */
+  indoors: (p: XZ) => boolean;
 }
 
 export interface Atlas {
@@ -63,6 +68,10 @@ export function loadWorld(slug: string, dir = dataDir()): WorldInfo | null {
       }
     }
   }
+  const houses = (w.pavilions ?? []).flatMap((p) => {
+    const plan = p.kind === "techlodge" ? TECHLODGE_PLAN : p.kind === "agent" ? AGENT_PLAN : null;
+    return plan ? [new House([p.position[0], p.position[2]], plan)] : [];
+  });
   return {
     slug,
     name: w.name,
@@ -71,6 +80,8 @@ export function loadWorld(slug: string, dir = dataDir()): WorldInfo | null {
     arrival: { x: w.defaultSpawn.position.x, z: w.defaultSpawn.position.z, heading: w.defaultSpawn.rotationY ?? 0 },
     ground,
     streets,
+    route: (from, to) => wayBetween(from, to, houses, streets ? (a, b) => streets.route(a, b) : null),
+    indoors: (p) => houses.some((h) => h.holds(p)),
   };
 }
 

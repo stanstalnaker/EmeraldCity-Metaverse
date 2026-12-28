@@ -11,6 +11,7 @@ import {
   Color3, DynamicTexture, Mesh, MeshBuilder, PBRMaterial, PointLight, StandardMaterial, Texture, TransformNode, Vector3, VertexData, type Scene,
 } from "@babylonjs/core";
 import type { Pavilion } from "@emerald-city/world";
+import { AGENT, buildAgent } from "./agent-pavilion";
 import { buildTechlodge, LODGE_LIFT } from "./techlodge";
 
 /** Plan outline of a rounded rectangle (stadium when radius = width / 2), counter-clockwise, with outward normals. */
@@ -530,90 +531,7 @@ export function iconInside(scene: Scene, p: Pavilion): { position: Vector3; yaw:
   return { position: Vector3.TransformCoordinates(local, root.getWorldMatrix()), yaw: p.rotationY + Math.PI };
 }
 
-function buildAgent(scene: Scene, p: Pavilion, root: TransformNode): Mesh[] {
-  const [L, W] = p.size;
-  const plinth = 1.0, glassH = 5.6, band = 1.5, radius = Math.min(W, L) * 0.42;
-  const meshes: Mesh[] = [];
-
-  const mirror = pbr(scene, "agent-mirror", new Color3(0.92, 0.94, 0.96), 0.08, 1);
-  const base = softVolume(scene, `${p.id}-plinth`, L - 0.6, W - 0.6, plinth, 0.25, 4, 4);
-  base.mesh.parent = root;
-  base.mesh.material = mirror;
-  base.mesh.checkCollisions = true;
-  meshes.push(base.mesh);
-
-  // Full-height glazing (translucent, so the interior and its people read from outside).
-  const glazing = pbr(scene, "agent-glass", new Color3(0.82, 0.88, 0.92), 0.04, 0.2, 0.32);
-  glazing.indexOfRefraction = 1.5;
-  glazing.backFaceCulling = false;
-  const wall = softVolume(scene, `${p.id}-glazing`, L, W, glassH, 0.01, 2.2, glassH);
-  wall.mesh.position.y = plinth;
-  wall.mesh.parent = root;
-  wall.mesh.material = glazing;
-  wall.mesh.checkCollisions = true;
-  meshes.push(wall.mesh);
-
-  // Mullions every bay.
-  const mull = pbr(scene, "agent-mullion", new Color3(0.8, 0.82, 0.85), 0.3, 0.8);
-  const ring = outline(L, W, radius);
-  for (let i = 0; i < ring.length; i += 3) {
-    const s = ring[i]!;
-    const m = MeshBuilder.CreateBox(`${p.id}-mullion`, { width: 0.07, height: glassH, depth: 0.07 }, scene);
-    m.position.set(s.x * 1.003, plinth + glassH / 2, s.z * 1.003);
-    m.parent = root;
-    m.material = mull;
-    meshes.push(m);
-  }
-
-  // Translucent recycled upper band, soft-edged, with the intelligent LED line under it.
-  const translucent = pbr(scene, "agent-band", new Color3(0.93, 0.94, 0.96), 0.35, 0.1, 0.92);
-  const top = softVolume(scene, `${p.id}-band`, L + 0.2, W + 0.2, band, 0.6, 3, 3);
-  top.mesh.position.y = plinth + glassH;
-  top.mesh.parent = root;
-  top.mesh.material = translucent;
-  meshes.push(top.mesh);
-
-  const led = new StandardMaterial("agent-led", scene);
-  led.disableLighting = true;
-  led.emissiveColor = new Color3(0.07, 0.58, 0.64); // Zeke teal at rest
-  const ledLine = softVolume(scene, `${p.id}-led`, L + 0.26, W + 0.26, 0.12, 0.02, 3, 3);
-  ledLine.mesh.position.y = plinth + glassH - 0.06;
-  ledLine.mesh.parent = root;
-  ledLine.mesh.material = led;
-  meshes.push(ledLine.mesh);
-  // Light as an interface: the LED band breathes slowly between Zeke teal and Hub blue.
-  let t = 0;
-  scene.onBeforeRenderObservable.add(() => {
-    t += scene.getEngine().getDeltaTime() / 1000;
-    const k = (Math.sin(t * 0.6) + 1) / 2;
-    led.emissiveColor.set(0.07 * (1 - k) + 0.09 * k, 0.58 * (1 - k) + 0.41 * k, 0.64 * (1 - k) + 0.74 * k);
-  });
-
-  // Interior floor, and the Zeke Space lobe: a soft glowing disc at the centre.
-  const floor = softVolume(scene, `${p.id}-floor`, L - 0.3, W - 0.3, 0.1, 0.02, 3, 3);
-  floor.mesh.position.y = plinth;
-  floor.mesh.parent = root;
-  floor.mesh.material = pbr(scene, "agent-floor", new Color3(0.82, 0.8, 0.76), 0.6);
-  meshes.push(floor.mesh);
-  const lobe = MeshBuilder.CreateSphere(`${p.id}-zeke-space`, { diameter: 1.6, segments: 24 }, scene);
-  lobe.position.set(0, plinth + 1.9, 0);
-  lobe.parent = root;
-  const lobeMat = new StandardMaterial("agent-lobe", scene);
-  lobeMat.disableLighting = true;
-  lobeMat.emissiveColor = new Color3(0.3, 0.85, 0.9);
-  lobeMat.alpha = 0.55;
-  lobe.material = lobeMat;
-  meshes.push(lobe);
-  // Steps on the front (+z).
-  const step = MeshBuilder.CreateBox(`${p.id}-steps`, { width: 2.6, height: plinth, depth: 1.4 }, scene);
-  step.position.set(0, plinth / 2 - 0.05, W / 2 + 0.5);
-  step.parent = root;
-  step.material = mirror;
-  meshes.push(step);
-  return meshes;
-}
-
-export function buildPavilions(scene: Scene, pavilions: Pavilion[], ground: (x: number, z: number) => number): Mesh[] {
+export function buildPavilions(scene: Scene, pavilions: Pavilion[], ground: (x: number, z: number) => number, winter = false): Mesh[] {
   const out: Mesh[] = [];
   for (const p of pavilions) {
     const root = new TransformNode(p.id, scene);
@@ -637,12 +555,15 @@ export function buildPavilions(scene: Scene, pavilions: Pavilion[], ground: (x: 
     }
     // The Techlodge keeps its sloping lawn: the floor is set from the ground at its south wall.
     if (p.kind === "techlodge") y = ground(x, z - p.size[1] / 2) + LODGE_LIFT;
+    if (p.kind === "agent") y = ground(x, z) + AGENT.lift;
     root.position = new Vector3(x, y, z);
     root.rotation.y = p.rotationY;
-    const meshes = p.kind === "icon" ? buildIcon(scene, p, root) : p.kind === "agent" ? buildAgent(scene, p, root) : buildTechlodge(scene, p.id, root, boards(scene, "lodge-boards", [242, 208, 158]), (lx, lz) => {
+    /** The ground's height at a point of the plan, from the floor. */
+    const lawn = (lx: number, lz: number) => {
       const c = Math.cos(p.rotationY), s = Math.sin(p.rotationY);
       return ground(x + lx * c + lz * s, z - lx * s + lz * c) - y;
-    });
+    };
+    const meshes = p.kind === "icon" ? buildIcon(scene, p, root) : p.kind === "agent" ? buildAgent(scene, p.id, root, lawn, winter) : buildTechlodge(scene, p.id, root, boards(scene, "lodge-boards", [242, 208, 158]), lawn);
     for (const m of meshes) m.metadata = { ...(m.metadata ?? {}), pavilion: p.id };
     out.push(...meshes);
   }

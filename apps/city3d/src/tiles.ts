@@ -22,6 +22,12 @@ const ALPINE: Record<number, RGB> = {
   [COVER.LAWN]: [0.37, 0.48, 0.25], [COVER.PAVED]: [0.47, 0.46, 0.44], [COVER.FIELD]: [0.4, 0.36, 0.25],
 };
 
+/** Davos in winter: snow over everything flat, streets and yards cleared to slush, rock on the steep faces. */
+const WINTER: Record<number, RGB> = {
+  [COVER.GRASS]: [0.8, 0.84, 0.9], [COVER.SAND]: [0.76, 0.79, 0.84], [COVER.WOOD]: [0.66, 0.7, 0.74], [COVER.ROCK]: [0.52, 0.53, 0.55],
+  [COVER.LAWN]: [0.82, 0.86, 0.92], [COVER.PAVED]: [0.68, 0.7, 0.74], [COVER.FIELD]: [0.8, 0.84, 0.9],
+};
+
 export interface TileMeshes {
   update(x: number, z: number, budgetMs?: number): void;
   /** Everything around a point, now (before someone is stood there). */
@@ -32,9 +38,9 @@ export interface TileMeshes {
 /** Which detail step a tile is drawn at, by distance from its edge. */
 export const tileStep = (d: number, scale: number) => (d < 420 * scale ? 1 : d < 1100 * scale ? 2 : d < 3200 * scale ? 4 : 8);
 
-export function buildTiles(scene: Scene, terrain: Terrain, g: TileGround, mat: StandardMaterial, sea: number | null, detail: number, adopt: (m: AbstractMesh[]) => void, release: (m: AbstractMesh[]) => void, bed?: (x: number, z: number) => number | null): TileMeshes {
+export function buildTiles(scene: Scene, terrain: Terrain, g: TileGround, mat: StandardMaterial, sea: number | null, detail: number, adopt: (m: AbstractMesh[]) => void, release: (m: AbstractMesh[]) => void, bed?: (x: number, z: number) => number | null, winter = false): TileMeshes {
   const t = g.t, side = t.cell * t.n, m = t.n + 1;
-  const palette = terrain.style === "alpine" ? ALPINE : TROPICAL;
+  const palette = winter ? WINTER : terrain.style === "alpine" ? ALPINE : TROPICAL;
   const drawn = new Map<number, { step: number; mesh: Mesh; shoal: Mesh | null }>();
   // Tiles around a finer heightmap leave its square open.
   const hole = !t.over;

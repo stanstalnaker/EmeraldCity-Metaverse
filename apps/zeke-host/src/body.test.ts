@@ -175,13 +175,13 @@ describe("going to someone by name", () => {
 describe("coming to meet someone (the Beach bug)", () => {
   const W = "world:emerald-city";
   it("stays with them once he arrives, even after a long trip, instead of going back to his rounds", () => {
-    // The trip takes ~30 s; he stays 5 s. The old code started those 5 s when he set off, so he
+    // The trip takes ~5 s; he stays 4 s. The old code started those 4 s when he set off, so he
     // reached them and left for his rounds at once.
-    const { rounds, run } = setup({ speed: 50, attendS: 5 });
+    const { rounds, run } = setup({ speed: 50, attendS: 4 });
     run(30);
-    rounds.saw(W, 7, { local: { x: -400, y: 0, z: 391 } });
+    rounds.saw(W, 7, { local: { x: -180, y: 0, z: 391 } });
     rounds.goToPerson(7, W, "fly");
-    run(8);
+    run(2);
     expect(rounds.whereIs(W)).toBe("on my way to Stan");
     let arrivedAt = -1;
     for (let i = 0; i < 40 && arrivedAt < 0; i++) { run(1); if (rounds.whereIs(W) === "with Stan") arrivedAt = i; }
@@ -210,10 +210,10 @@ describe("coming to meet someone (the Beach bug)", () => {
   it("flies across town (off the ground) and teleports when asked", () => {
     const { body, run, moves, rounds } = setup();
     run(30);
-    rounds.saw(W, 7, { local: { x: -400, y: 0, z: 391 } });
+    rounds.saw(W, 7, { local: { x: -180, y: 0, z: 391 } });
     const r = body.goToPerson(7, undefined, "auto");
     expect(r).toMatchObject({ ok: true, state: { moving: "fly" } });
-    run(5);
+    run(3);
     expect(moves.at(-1)!.local!.y).toBeGreaterThan(5);
     expect(body.goToPlace("Arrival", undefined, "teleport")).toMatchObject({ ok: true });
     run(1);

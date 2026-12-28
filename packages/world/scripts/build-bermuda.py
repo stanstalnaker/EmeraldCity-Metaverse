@@ -274,7 +274,7 @@ def main():
     world["trees"]["instances"] = [[x, round(ground(x, z), 2), z, s] for x, _, z, s in palms]
     s = world["defaultSpawn"]["position"]
     s["y"] = round(ground(s["x"], s["z"]), 2)
-    world["environment"] = {"style": "tropical", "fog": 0.00016, "water": [{"kind": "ocean", "center": [0, SEA, 0], "radius": 26000}]}
+    world["environment"] = {"style": "tropical", "place": [32.3, -64.78], "fog": 0.00016, "water": [{"kind": "ocean", "center": [0, SEA, 0], "radius": 26000}]}
 
     json.dump({"attribution": "Map data © OpenStreetMap contributors (ODbL)", "center": [LAT0, LON0], "buildings": buildings, "roads": roads, "rail": [], "rivers": [], "pools": pools, "piers": piers},
               open(DATA + "bermuda.osm.json", "w"), separators=(",", ":"), ensure_ascii=False)

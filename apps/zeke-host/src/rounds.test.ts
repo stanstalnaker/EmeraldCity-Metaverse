@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { TECHLODGE_PLAN } from "@emerald-city/agents";
 import { loadWorld } from "@emerald-city/agents/atlas";
 import type { Actor, Position } from "@emerald-city/core";
 import { ROUNDS, ZekeRounds } from "./rounds";
@@ -81,5 +82,57 @@ describe("Zeke's rounds", () => {
     r.saw("world:emerald-city", 8, { local: { x: -1700, y: 0, z: -1700 } });
     r.attend("world:emerald-city", 8);
     expect(agent.moves).toHaveLength(0);
+  });
+
+  it("comes to someone in the Techlodge round the benches, and stops beside them on free floor", () => {
+    const davos = loadWorld("davos")!, X = -502.25, Z = -133.25;
+    let t = 0;
+    const agent = fakeAgent([human]);
+    const r = new ZekeRounds({ agent, worlds: [davos], now: () => t });
+    const benches = TECHLODGE_PLAN.blocked;
+    const to = (x: number, z: number) => {
+      r.saw("world:davos", 7, { local: { x: X + x, y: 373, z: Z + z } });
+      expect(r.attend("world:davos", 7, { maxDistance: Infinity, requested: true })).toBe(true);
+      for (let i = 0; i < 200; i++) (t += 500), r.tick(0.5);
+      return r.body("world:davos", 7)!.distance_to_asker_m as number;
+    };
+    to(-6, 0.2);
+    agent.moves.length = 0;
+    // From the door to the far side of the lounge, then past the bar, then into the meeting room.
+    for (const [x, z] of [[1.1, -1.4], [-2.5, -4], [3, -7]] as const) expect(to(x, z)).toBeLessThanOrEqual(5);
+    expect(agent.moves.length).toBeGreaterThan(10);
+    for (const m of agent.moves) {
+      const x = m.pos.local!.x - X, z = m.pos.local!.z - Z;
+      expect(benches.some(([a, b, c, d]) => x > a - 0.3 && x < b + 0.3 && z > c - 0.3 && z < d + 0.3), `${x.toFixed(2)}, ${z.toFixed(2)}`).toBe(false);
+    }
+  });
+
+  it("reaches anyone who calls within seconds, however far, and keeps up with someone flying off", () => {
+    const ec = loadWorld("emerald-city")!;
+    const sent: { x: number; z: number }[] = [];
+    let t = 1_000_000;
+    const agent = { move: (_r: string, p: Position) => void sent.push(p.local!), say: () => {}, membersOf: () => [] as Actor[] };
+    const near = (d: number) => {
+      const r = new ZekeRounds({ agent, worlds: [ec], now: () => t });
+      r.saw(ec.room, 7, { local: { x: 55 + d, y: 0, z: 391 } });
+      expect(r.attend(ec.room, 7, { maxDistance: Infinity })).toBe(true);
+      let s = 0;
+      for (; s < 60 && r.body(ec.room, 7)!.distance_to_asker_m !== 3; s += 0.5) (t += 500), r.tick(0.5);
+      return s;
+    };
+    for (const d of [20, 60, 140, 240, 700, 1500]) expect(near(d), `${d} m`).toBeLessThan(10);
+    // Someone flying away faster than he does: after a few seconds he teleports to them.
+    const r = new ZekeRounds({ agent, worlds: [ec], now: () => t });
+    let x = 155;
+    r.saw(ec.room, 7, { local: { x, y: 0, z: 391 } });
+    r.attend(ec.room, 7, { maxDistance: Infinity });
+    let closest = Infinity;
+    for (let k = 0; k < 40; k++) {
+      t += 500; x += 30;
+      r.saw(ec.room, 7, { local: { x, y: 0, z: 391 } });
+      r.tick(0.5);
+      closest = Math.min(closest, r.body(ec.room, 7)!.distance_to_asker_m as number);
+    }
+    expect(closest).toBeLessThan(40);
   });
 });

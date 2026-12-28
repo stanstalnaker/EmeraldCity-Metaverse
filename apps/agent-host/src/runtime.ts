@@ -10,7 +10,7 @@
  * (never pushily) and suggest property to its owner, who always decides.
  */
 import { randomUUID } from "node:crypto";
-import { CityAgent, findByName, findPlace, type AvatarBody, type BodyResult, type BodyState, HOW_TO_MOVE, Journey, sensibleMode, travelVerb, TRADE_INTENTS, TradeDesk, validVen, type TravelRequest, type Ledger, type Trade, type TradeIntent } from "@emerald-city/agents";
+import { CityAgent, findByName, findPlace, type AvatarBody, type BodyResult, type BodyState, HOW_TO_MOVE, indoorMode, Journey, modeToPerson, sensibleMode, shortOf, travelVerb, TRADE_INTENTS, TradeDesk, validVen, type TravelRequest, type Ledger, type Trade, type TradeIntent } from "@emerald-city/agents";
 import type { Actor, AgentReplyBody, AgentRequestBody } from "@emerald-city/core";
 import type { Atlas, WorldInfo } from "./atlas";
 import type { Action, Brain, Perception, Task } from "./brain";
@@ -742,15 +742,18 @@ export class AgentRuntime {
       return true;
     }
     const k = (d - 3) / d;
-    this.trip = this.journey([this.x + (at.x - this.x) * k, this.z + (at.z - this.z) * k], mode);
+    // Indoors, short of them along the way it walks: a straight line can end on a bench, or in the next room.
+    const to: [number, number] = this.world.indoors([at.x, at.z]) ? shortOf(this.world.route([this.x, this.z], [at.x, at.z]), 2) : [this.x + (at.x - this.x) * k, this.z + (at.z - this.z) * k];
+    this.trip = this.journey(to, modeToPerson(mode, d));
     this.toPerson = { hubId, mode, aimedAt: this.now() };
     return true;
   }
 
   private journey(to: [number, number], mode: TravelRequest): Journey {
     this.strolling = false;
-    const streets = this.world?.streets;
-    return new Journey([this.x, this.z], to, sensibleMode(mode, Math.hypot(to[0] - this.x, to[1] - this.z)), (a, b) => (streets ? streets.route(a, b) : [a, b]), this.def.walkSpeed ?? 1.4);
+    const world = this.world, d = Math.hypot(to[0] - this.x, to[1] - this.z), asked = sensibleMode(mode, d);
+    const how = world?.indoors([this.x, this.z]) || world?.indoors(to) ? indoorMode(asked, d) : asked;
+    return new Journey([this.x, this.z], to, how, (a, b) => world?.route(a, b) ?? [a, b], this.def.walkSpeed ?? 1.4);
   }
 
   private go(q: string, mode: TravelRequest = "auto") {
