@@ -22,6 +22,11 @@ interface HubSelf {
   first?: string;
   last?: string;
   image?: string | null;
+  /** "mandala-agent" for an agent that signed itself up through Mandala (its profile_type can't say so). */
+  registration_type?: string | null;
+  oai_hash?: string | null;
+  /** The member who holds custody of a Mandala agent (accepted on hubculture.city/my-agents). */
+  custodian_hubid?: number | null;
   /** Granted scopes, when HubID includes them with the profile. */
   scopes?: unknown;
   profile?: {
@@ -32,10 +37,20 @@ interface HubSelf {
   } | null;
 }
 
+/** An AI account: a bot sub-profile, or any Mandala agent (HubID sends `oai_hash` only for agents). Never a person. */
+const isAgentAccount = (self: HubSelf) => self.profile?.profile_type === "bot" || self.registration_type === "mandala-agent" || !!self.oai_hash;
+
+/** Who answers for an agent: the member it is a sub-profile of, or who took custody of it. */
+const ownerOf = (self: HubSelf) => Number(self.profile?.parent_user_id || self.custodian_hubid) || null;
+
+/** Shown to an agent that has no accountable owner yet. */
+export const NO_OWNER = "this agent has no owner yet: a HubID member must accept it on hubculture.city/my-agents before it can enter the city";
+
 /**
  * Verifies a HubID JWT (HS256, shared JWT_SECRET with hubid_api), then loads
  * the profile from HubID to decide human vs agent. Bot sub-profiles
- * (`profile_type = 'bot'`) with a `parent_user_id` are agents owned by that user.
+ * (`profile_type = 'bot'`) and agents that signed themselves up through Mandala are agents, owned by
+ * their `parent_user_id` or their custodian; without an owner they are refused, never let in as a person.
  */
 export function hubIdResolver(opts: { jwtSecret: string; hubid: HubIdClient; agentScopes?: AgentScope[] }): IdentityResolver {
   const key = new TextEncoder().encode(opts.jwtSecret);
@@ -55,7 +70,7 @@ export function hubIdResolver(opts: { jwtSecret: string; hubid: HubIdClient; age
  * empty list is kept as it is (a suspended agent holds nothing).
  */
 export async function grantedScopes(hubid: HubIdClient, token: string, self: HubSelf): Promise<AgentScope[] | undefined> {
-  if (!(self.profile?.profile_type === "bot" && self.profile.parent_user_id)) return undefined;
+  if (!(isAgentAccount(self) && ownerOf(self))) return undefined;
   let raw: unknown = self.scopes;
   if (!Array.isArray(raw)) {
     try {
@@ -98,18 +113,20 @@ function actorFrom(self: HubSelf, sub: number, agentScopes?: AgentScope[]): Acto
   const avatarUrl = self.profile?.image ?? self.image ?? null;
   const p = self.profile;
   // Mandala sigil identity: an agent's OAI hash when HubID includes it, otherwise the HubID number.
-  const rawOai = (self as unknown as { oai_hash?: unknown }).oai_hash;
+  const rawOai = self.oai_hash;
   const oai = typeof rawOai === "string" && /^oai1_[a-z2-7]{32}$/.test(rawOai) ? rawOai : null;
   const userSigil = { type: "user" as const, value: String(sub) };
-  if (p?.profile_type === "bot" && p.parent_user_id) {
+  if (isAgentAccount(self)) {
+    const owner = ownerOf(self);
+    if (!owner) throw new Error(NO_OWNER);
     return {
       kind: "agent",
       hubId: sub,
       displayName,
       avatarUrl,
       sigil: oai ? { type: "agent", value: oai } : userSigil,
-      ownerHubId: Number(p.parent_user_id),
-      variant: (p.profile_variant ?? "ai__bot") as Extract<Actor, { kind: "agent" }>["variant"],
+      ownerHubId: owner,
+      variant: (p?.profile_variant || "ai__bot") as Extract<Actor, { kind: "agent" }>["variant"],
       // What HubID grants this agent now (grantedScopes); the defaults only when HubID didn't say.
       scopes: agentScopes ?? DEFAULT_AGENT_SCOPES,
     };

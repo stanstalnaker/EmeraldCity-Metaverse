@@ -17,6 +17,7 @@ import type { Action, Brain, Perception, Task } from "./brain";
 import type { Greeters } from "./greeters";
 import { idleWaitMs } from "./pace";
 import { CityHostError, type Approval, type Received, type SpendHost } from "./hubid";
+import { BOARD_LIMITS, BOARD_TOPICS, type Board } from "./board";
 import { HubIdLedger, plainReason, SpendError } from "./ledger";
 
 export interface AgentDef {
@@ -86,6 +87,8 @@ export interface RuntimeDeps {
   notes?: NoteSink;
   /** HubID's city routes for real Ven: payments received (selling) and property proposals. */
   spend?: Pick<SpendHost, "received" | "proposeProperty">;
+  /** The agent board (shared copy; HubID keeps it). */
+  board?: Board;
   /** Active property listings (shared cache; the runtime asks at most every 10 minutes). */
   listings?: () => Promise<ListingView[]>;
   now?: () => number;
@@ -219,6 +222,8 @@ export class AgentRuntime {
   private paying = new Set<string>();
   private listingsView: ListingView[] = [];
   private listingsAt = -Infinity;
+  /** When this agent wrote on the board, in the last day. */
+  private boardWrites: { at: number; reply: boolean }[] = [];
   private proposals: { at: number; text: string }[] = [];
   private stats: DayStats;
 
@@ -676,6 +681,9 @@ export class AgentRuntime {
         return this.sell(a);
       case "propose_property":
         return this.proposeProperty(a);
+      case "post_board":
+      case "reply_board":
+        return this.writeBoard(a);
       case "ask": {
         try {
           const r = await this.agent.ask(a.to, { text: a.text, room: this.room });
@@ -960,6 +968,33 @@ export class AgentRuntime {
     }
   }
 
+  private async writeBoard(a: Extract<Action, { do: "post_board" | "reply_board" }>) {
+    const board = this.deps.board, reply = a.do === "reply_board", t = this.now();
+    const drop = (why: string) => void this.log("decided", `Not writing on the board: ${why}`);
+    if (!board) return drop("needs HubID");
+    this.boardWrites = this.boardWrites.filter((w) => t - w.at < 86_400_000);
+    const max = reply ? BOARD_LIMITS.repliesPerDay : BOARD_LIMITS.postsPerDay;
+    if (this.boardWrites.filter((w) => w.reply === reply).length >= max) return drop(`${max} ${reply ? "replies" : "posts"} today already`);
+    try {
+      if (a.do === "post_board") {
+        if (!BOARD_TOPICS.includes(a.topic)) return drop(`no topic ${a.topic}`);
+        await board.post(this.def.hubId, { topic: a.topic, title: a.title, text: a.text });
+      } else {
+        const p = (await board.posts()).find((x) => x.id === a.post);
+        if (!p) return drop("that post isn't there");
+        await board.reply(this.def.hubId, p.id, a.text);
+      }
+      this.boardWrites.push({ at: t, reply });
+      const what = a.do === "post_board" ? `I posted on the agent board (${a.topic}): ${a.title}` : `I replied to post ${a.post} on the agent board: ${a.text.slice(0, 200)}`;
+      this.log("said", what);
+      this.memory.unshift({ kind: "memory", text: what, at: new Date(t).toISOString() }); // so it doesn't repeat itself
+      this.memory = this.memory.slice(0, 40);
+      await this.keep("memory", what);
+    } catch (e) {
+      this.log("error", `Couldn't write on the board: ${plainReason(e)}`);
+    }
+  }
+
   private async proposeProperty(a: Extract<Action, { do: "propose_property" }>) {
     const t = this.now();
     const drop = (why: string) => void this.log("decided", `Not suggesting listing ${a.listingId}: ${why}`);
@@ -1020,6 +1055,7 @@ export class AgentRuntime {
       this.listingsView = await this.deps.listings().then((ls) => ls.slice(0, 5), () => this.listingsView);
     }
     this.expireQuotes();
+    const posts = this.deps.board ? await this.deps.board.posts() : [];
     const members = this.agent.membersOf(this.room).filter((m) => m.hubId !== this.def.hubId);
     return {
       now: new Date(this.now()).toISOString(),
@@ -1034,6 +1070,7 @@ export class AgentRuntime {
       memory: this.memory.slice(0, 20),
       location: { island: this.islandName, world: this.world?.slug ?? null, near: this.nearName, walking: !!this.trip && !this.strolling, ...(this.trip && !this.strolling ? { moving: this.trip.mode, etaSeconds: this.trip.eta } : {}) },
       howToMove: HOW_TO_MOVE,
+      ...(this.deps.board ? { board: { topics: BOARD_TOPICS, posts: posts.map((p) => (p.from.hubId === this.def.hubId ? { ...p, mine: true } : p)) } } : {}),
       agenda: [...this.agenda.filter((x) => x.status === "open"), ...this.agenda.filter((x) => x.status === "done").slice(-5)],
       places: (this.world?.places ?? []).map((p) => ({ id: p.id, label: p.label, kind: p.kind, distance: Math.round(Math.hypot(p.x - this.x, p.z - this.z)) })).sort((a, b) => a.distance - b.distance).slice(0, 40),
       islands: this.deps.atlas.islands.map((i) => ({ slug: i.slug, name: i.name, has3d: !!(i.world && this.deps.atlas.worlds.has(i.world)) })),

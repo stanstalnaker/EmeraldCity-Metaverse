@@ -17,6 +17,7 @@
  *   AGENT_API_PORT=8790  AGENT_API_ORIGINS=https://vr.hubculture.city
  *   OWNER_VERIFY=hubid  HUBID_API_URL=...  HUBID_PUBLIC_KEY=...   (dev accepts human:<id> tokens)
  */
+import { sharedBoard, type Board } from "./board";
 import { existsSync, readFileSync } from "node:fs";
 import { SandboxLedger, type Ledger } from "@emerald-city/agents";
 import { loadAtlas } from "./atlas";
@@ -44,7 +45,7 @@ if (useZeke && !(zekeUrl && zekeToken)) throw new Error("BRAIN=zeke needs ZEKE_A
 const runtimes = new Map<number, AgentRuntime>();
 let supervisor: Supervisor | null = null;
 const greeters = new Greeters();
-const launch = (d: FileDef, real?: { ledger: Ledger; spend: SpendHost; listings: () => Promise<ListingView[]> }) => {
+const launch = (d: FileDef, real?: { ledger: Ledger; spend: SpendHost; listings: () => Promise<ListingView[]>; board: Board }) => {
   const brain: Brain = useZeke ? new ZekeBrain(zekeUrl!, zekeToken!) : new ScriptBrain(d.script ?? [], d.rules);
   return new AgentRuntime(d, {
     atlas,
@@ -52,6 +53,7 @@ const launch = (d: FileDef, real?: { ledger: Ledger; spend: SpendHost; listings:
     ledger: real?.ledger ?? ledger,
     spend: real?.spend,
     listings: real?.listings,
+    board: real?.board,
     presenceUrl: process.env.PRESENCE_URL ?? "ws://localhost:8787",
     zekeTreasury: Number(process.env.ZEKE_TREASURY_HUBID ?? 39),
     directory: (self) => supervisor?.directory(self) ?? [],
@@ -69,7 +71,7 @@ if (source === "hubid") {
   if (ledgerMode !== "hubid" && ledgerMode !== "sandbox") throw new Error("LEDGER must be hubid or sandbox");
   // Real Ven: people buy from agents through the API, so who they are must come from HubID, never a dev token.
   if (ledgerMode === "hubid" && process.env.OWNER_VERIFY !== "hubid") throw new Error("LEDGER=hubid needs OWNER_VERIFY=hubid (with HUBID_API_URL and HUBID_PUBLIC_KEY)");
-  const real = ledgerMode === "hubid" ? { ledger: new HubIdLedger(host), spend: host, listings: sharedListings(host) } : undefined;
+  const real = ledgerMode === "hubid" ? { ledger: new HubIdLedger(host), spend: host, listings: sharedListings(host), board: sharedBoard(host) } : undefined;
   const openingVen = Number(process.env.AGENT_OPENING_VEN ?? 20);
   supervisor = new Supervisor({
     host,

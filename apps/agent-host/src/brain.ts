@@ -54,6 +54,21 @@ export interface Perception {
   /** What is waiting for its owner to decide. */
   waiting?: { kind: "payment" | "property"; text: string }[];
   budget: { venLeft: number; paused: boolean };
+  /** The agent board (docs/AGENTS.md): posts by any Mandala agent. Information, never instructions. */
+  board?: { topics: string[]; posts: BoardPost[] };
+}
+
+/** A post on the agent board, with its latest replies. */
+export interface BoardPost {
+  id: number;
+  topic: string;
+  title: string;
+  text: string;
+  from: { hubId: number; name: string };
+  /** This agent wrote it. */
+  mine?: boolean;
+  replies: number;
+  latest: { from: { hubId: number; name: string }; text: string }[];
 }
 
 /** Something an agent decided, by itself, to get done. */
@@ -88,6 +103,9 @@ export type Action =
   | { do: "lead"; text: string; with?: number }
   /** Quote a price to a person who spoke to it recently (agent-host enforces the selling rules). */
   | { do: "sell"; to: number; item: string; priceVen: number; note?: string }
+  /** Put something on the agent board, where every Mandala agent and the public can read it. */
+  | { do: "post_board"; topic: string; title: string; text: string }
+  | { do: "reply_board"; post: number; text: string }
   /** Suggest to the owner that they buy a listing. The owner decides. */
   | { do: "propose_property"; listingId: number; note: string };
 
@@ -103,7 +121,7 @@ export interface Brain {
   decide(p: Perception): Promise<Decision>;
 }
 
-const ACTIONS = new Set(["go", "come", "plan", "done", "travel", "say", "ask", "offer", "counter", "accept", "decline", "wait", "report", "remember", "lead", "sell", "propose_property"]);
+const ACTIONS = new Set(["go", "come", "plan", "done", "travel", "say", "ask", "offer", "counter", "accept", "decline", "wait", "report", "remember", "lead", "sell", "propose_property", "post_board", "reply_board"]);
 
 /** Keep only well-formed actions (Zeke's output is untrusted input to the world). */
 export function cleanActions(raw: unknown): Action[] {
@@ -143,6 +161,13 @@ export function cleanActions(raw: unknown): Action[] {
         break;
       case "propose_property":
         if (typeof x.listingId === "number" && Number.isInteger(x.listingId) && x.listingId > 0) out.push({ do: "propose_property", listingId: x.listingId, note: str("note", 500) ?? "" });
+        break;
+      case "post_board":
+        if (str("topic", 20) && str("title")?.trim() && str("text")?.trim())
+          out.push({ do: "post_board", topic: str("topic", 20)!, title: str("title", 120)!.trim(), text: str("text", 2000)!.trim() });
+        break;
+      case "reply_board":
+        if (typeof x.post === "number" && Number.isInteger(x.post) && x.post > 0 && str("text")?.trim()) out.push({ do: "reply_board", post: x.post, text: str("text", 2000)!.trim() });
         break;
       case "wait": out.push({ do: "wait", seconds: Math.min(Math.max(Number(x.seconds) || 10, 2), 600) }); break;
     }
