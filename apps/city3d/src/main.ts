@@ -22,7 +22,7 @@ import { buildTown, type Town } from "./town";
 import { buildTiles, type TileMeshes } from "./tiles";
 import { Plants, type Plant, type PlantKind } from "./plants";
 import { buildPavilions, iconInside } from "./pavilions";
-import { buildVillas } from "./villas";
+import { buildVillas, villaFront } from "./villas";
 import { buildLandscape } from "./landscape";
 import { People } from "./people";
 import { chooseQuality, keepSharp, runBenchmark, startPerfOverlay } from "./perf";
@@ -526,6 +526,8 @@ async function main() {
   const addresses = lotAddresses(world);
   const names = new Map<string, string>(world.zones.map((z) => [String(z.pavilionId), z.pavilionName]));
   const villaOwners = new Map<string, string>(); // villa lot → the property standing there
+  const linked = params.get("pavilion_id");
+  let linkedLot: string | undefined; // the villa of the property in the link, which has no spawn of its own
   try {
     const feed = (await (await fetch(`${siteUrl}/city/api/property-designs`, { signal: AbortSignal.timeout(2500) })).json()) as {
       items?: { pavilionId: number; name?: string; lot?: string | null }[];
@@ -533,11 +535,19 @@ async function main() {
     };
     for (const it of [...(feed.names ?? []), ...(feed.items ?? [])]) if (it.name) names.set(String(it.pavilionId), it.name);
     for (const it of feed.items ?? []) if (it.lot && it.name) villaOwners.set(it.lot, it.name);
+    linkedLot = feed.items?.find((it) => it.lot && String(it.pavilionId) === linked)?.lot ?? undefined;
   } catch {
     // the site's feed is optional; names from the world data still show
   }
   const propertyLabel = (id: string) => [names.get(id) ?? `Property ${id}`, addresses.get(id)].filter(Boolean).join(" · ");
   const villaStreet = villaAddresses(world);
+  if (linked && worldSlug === "emerald-city" && !world.spawns[linked]) {
+    const villa = world.villas?.find((v) => v.id === linkedLot);
+    if (villa) {
+      const { position, yaw } = villaFront(villa);
+      goTo(position, yaw);
+    } else logLine(`${names.get(linked) ?? "That property"} has no building in Emerald City yet, so you're at the arrival point.`);
+  }
   const villaLabel = (id: string) => `${villaOwners.get(id) ?? "Glass villa (available)"} · ${villaStreet.get(id)}`;
   // The map (M), for every world: streets, portals, pavilions, landmarks, properties, people, you.
   {
@@ -559,10 +569,8 @@ async function main() {
         if (/^\d+$/.test(id)) markers.push({ label: propertyLabel(id), x: sp.position.x, z: sp.position.z, kind: "property", go: stand(sp.position.x, sp.position.y, sp.position.z, sp.rotationY) });
       }
       for (const v of world.villas ?? []) {
-        // Stand on the terrace by the pool, facing the door.
-        const yaw = v.rotationY, fx = Math.sin(yaw), fz = Math.cos(yaw);
-        const x = v.position[0] + fx * 16, z = v.position[2] + fz * 16;
-        markers.push({ label: villaLabel(v.id), x: v.position[0], z: v.position[2], kind: "property", go: stand(x, v.position[1], z, yaw + Math.PI) });
+        const { position, yaw } = villaFront(v);
+        markers.push({ label: villaLabel(v.id), x: v.position[0], z: v.position[2], kind: "property", go: () => goTo(position, yaw) });
       }
     } else {
       for (const t of world.teleports.filter((t) => t.group === "kiosk"))
@@ -611,7 +619,7 @@ async function main() {
       }),
       ...world.teleports.filter((t) => t.group === "kiosk").map((t) => ({ label: t.label, group: headingOf(t), go: () => goTo(new Vector3(t.position.x, t.position.y, t.position.z), t.rotationY) })),
       ...Object.entries(world.spawns).map(([id, sp]) => ({ label: id ? (/^\d+$/.test(id) ? propertyLabel(id) : id[0]!.toUpperCase() + id.slice(1)) : "Lotus", group: /^\d+$/.test(id) ? "Property" : "Place", go: () => goTo(new Vector3(sp.position.x, sp.position.y, sp.position.z), sp.rotationY) })),
-      ...(world.villas ?? []).map((v) => ({ label: villaLabel(v.id), group: "Property", go: () => goTo(new Vector3(v.position[0] + Math.sin(v.rotationY) * 16, v.position[1], v.position[2] + Math.cos(v.rotationY) * 16), v.rotationY + Math.PI) })),
+      ...(world.villas ?? []).map((v) => ({ label: villaLabel(v.id), group: "Property", go: () => { const { position, yaw } = villaFront(v); goTo(position, yaw); } })),
     ],
   });
 
@@ -830,14 +838,17 @@ function showScreen(mesh: string, c: ScreenContent) {
   panel.style.display = "flex";
 }
 
-/** Photographs of the real ICON's interior (hubicon.co/view). They can't be WebGL textures (no CORS), but plain images show fine. */
+/** Photographs of the real ICON's interior (hubicon.co). They can't be WebGL textures (no CORS), but plain images show fine. */
 const ICON_PHOTOS = [2, 3, 4, 6, 7, 8, 9, 10, 11].map((n) => `https://hubicon.co/img/images/interior${n}.jpg`);
+
+/** The ICON's own pages: they open in a new tab, since the site can't be shown inside this one. */
+const ICON_PAGES = [["The ICON", ""], ["Photographs", "images"], ["The family: ICON and AGENT", "family"], ["Its parts", "components"]] as const;
 
 function showIconGallery() {
   $("screen-title").textContent = "Inside the ICON";
   $("screen-body").innerHTML =
-    `<div class="gallery">${ICON_PHOTOS.map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="The ICON, inside" loading="lazy" referrerpolicy="no-referrer"></a>`).join("")}</div>`;
-  $("screen-open").setAttribute("href", "https://hubicon.co/view");
+    `<div class="gallery"><nav>${ICON_PAGES.map(([label, page]) => `<a class="btn" href="https://hubicon.co/${page}" target="_blank" rel="noopener">${label} ↗</a>`).join("")}</nav>${ICON_PHOTOS.map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="The ICON, inside" loading="lazy" referrerpolicy="no-referrer"></a>`).join("")}</div>`;
+  $("screen-open").setAttribute("href", "https://hubicon.co");
   $("screen").style.display = "flex";
 }
 

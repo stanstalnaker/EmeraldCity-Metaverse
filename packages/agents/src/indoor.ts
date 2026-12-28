@@ -72,6 +72,37 @@ export const AGENT_PLAN: FloorPlan = {
   outline: [],
 };
 
+/** The ICON's Rotunda (its offices upstairs are for people): see apps/city3d/src/icon-pavilion.ts, whose door is at 90°. */
+export const ICON_PLAN: FloorPlan = (() => {
+  /** How the ICON is turned in Davos: its plan's angles and points, in the world's. */
+  const turn = 2.729, deg = (turn * 180) / Math.PI;
+  const at = (x: number, z: number): XZ => [x * Math.cos(turn) + z * Math.sin(turn), -x * Math.sin(turn) + z * Math.cos(turn)];
+  const by = (r: number, a: number): XZ => at(r * Math.cos((a * Math.PI) / 180), r * Math.sin((a * Math.PI) / 180));
+  const wedge = (r0: number, r1: number, from: number, to: number): Sector => {
+    const a = (((from - deg) % 360) + 540) % 360 - 180;
+    return [r0, r1, a, a + to - from];
+  };
+  return {
+    open: [],
+    stairs: { line: [at(0, 12), at(0, 7), at(0, 5)], side: 0.4 },
+    blocked: [],
+    discs: {
+      open: [[0, 0, 5.7]],
+      blocked: [
+        ...[by(5.12, 40), by(5.12, 136), by(5.12, 162), at(-1.72, 0.95), at(1.72, 0.95)].map(([x, z]): Disc => [x, z, 0.9]), // tables and chairs
+        ...[...Array(15).keys()].map((i) => 11.25 + i * 22.5).filter((a) => a < 222 || a > 318).map((a): Disc => [...by(3.38, a), 0.1]), // posts
+        [...at(4.786, -0.952), 1.47], // the spiral stair
+        [...at(-1.75, -1.15), 0.4], [...at(1.75, -1.15), 0.4], // the tub chairs
+        ...[by(2.72, 218), by(2.72, 322), by(5.75, 118), by(5.8, 322)].map((p): Disc => [...p, 0.26]), // plants
+        [...at(-0.95, 6.29 - 0.45), 0.45], [...at(0.95, 6.29 - 0.45), 0.45], // the doors, folded back
+      ],
+      sectors: [wedge(3.03, 6.5, 224.5, 315.5), wedge(1.4, 2.35, 241, 299), wedge(4.75, 6.5, 184, 210), wedge(5.85, 6.5, 59, 74)], // LED wall and kitchen, sofa, bar, coats
+      outline: [0, 0, 6.5],
+    },
+    outline: [],
+  };
+})();
+
 const inSector = ([r0, r1, from, to]: Sector, x: number, z: number, clear: number) => {
   const r = Math.hypot(x, z);
   if (r < r0 - clear || r > r1 + clear) return false;

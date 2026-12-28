@@ -37,7 +37,7 @@ PAVILIONS = [
     # at = plan centre (x east, z north, m); yaw turns the plan's long axis (local x); door = local
     # side the entrance is on. Placed from Stan's map markings (Google Maps, 23 Nov 2026).
     {"id": "hub-icon", "kind": "icon", "label": "The ICON · Symondsstrasse 7", "street": "Symondsstrasse", "number": "7",
-     "size": [15, 9], "at": [-327, -81], "yaw": 2.729, "door": "+z", "gap": 7.5},  # lawn below the Icon house, along Symondsstrasse
+     "size": [13, 13], "at": [-327, -81], "yaw": 2.729, "door": "+z", "gap": 5.5},  # lawn below the Icon house, along Symondsstrasse
     {"id": "hub-agent", "kind": "agent", "label": "The AGENT · Promenade 107", "street": "Promenade", "number": "107",
      "size": [13, 10], "at": [-231, -122], "yaw": 3.1416, "door": "+z", "gap": 5},  # between Promenade 105 and 107, facing the street
     {"id": "hub-techlodge", "kind": "techlodge", "label": "Hub Culture Techlodge · Promenade 95", "street": "Promenade", "number": "95",

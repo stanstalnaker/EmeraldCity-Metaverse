@@ -9,7 +9,7 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { HUB_ARCHIPELAGO, type Island } from "@emerald-city/archipelago";
-import { AGENT_PLAN, House, TECHLODGE_PLAN, wayBetween } from "./indoor";
+import { AGENT_PLAN, House, ICON_PLAN, TECHLODGE_PLAN, wayBetween } from "./indoor";
 import { placesOf, StreetGraph, type Place, type XZ } from "./nav";
 import { groundHeight, matchVenues, TileGround, type OsmTown, type Venue, type WorldManifest } from "@emerald-city/world";
 
@@ -69,8 +69,8 @@ export function loadWorld(slug: string, dir = dataDir()): WorldInfo | null {
     }
   }
   const houses = (w.pavilions ?? []).flatMap((p) => {
-    const plan = p.kind === "techlodge" ? TECHLODGE_PLAN : p.kind === "agent" ? AGENT_PLAN : null;
-    return plan ? [new House([p.position[0], p.position[2]], plan)] : [];
+    const plan = p.kind === "techlodge" ? TECHLODGE_PLAN : p.kind === "agent" ? AGENT_PLAN : ICON_PLAN;
+    return [new House([p.position[0], p.position[2]], plan)];
   });
   return {
     slug,

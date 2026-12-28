@@ -98,4 +98,16 @@ describe("glass villa addresses", () => {
     expect(a.get("villa-1")).toBe("001 Villa Way");
     expect(a.get("villa-8")).toBe("008 Villa Way");
   });
+
+  it("stands every villa on the lawn, facing the street, clear of its neighbours", () => {
+    const [ax, az] = [-833, -481], l = Math.hypot(738, 427), across = [427 / l, -738 / l] as const; // Villa Way's middle line
+    for (const v of w.villas!) {
+      expect(v.position[1]).toBe(0); // the city's ground
+      const off = (v.position[0] - ax) * across[0] + (v.position[2] - az) * across[1];
+      expect(Math.abs(off)).toBeGreaterThan(40);
+      expect(Math.abs(off)).toBeLessThan(50);
+      expect((Math.sin(v.rotationY) * across[0] + Math.cos(v.rotationY) * across[1]) * Math.sign(off)).toBeCloseTo(-1, 2);
+      for (const o of w.villas!) if (o !== v) expect(Math.hypot(o.position[0] - v.position[0], o.position[2] - v.position[2])).toBeGreaterThan(60);
+    }
+  });
 });
