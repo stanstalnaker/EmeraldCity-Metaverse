@@ -29,7 +29,7 @@ const CELL = {
 } as const;
 type Cell = (typeof CELL)[keyof typeof CELL];
 
-function paintLeaves(): Uint8Array {
+function paintLeaves(winter: boolean): Uint8Array {
   const size = PX * GRID, canvas = document.createElement("canvas");
   canvas.width = canvas.height = size;
   const g = canvas.getContext("2d", { willReadFrequently: true })!;
@@ -165,6 +165,60 @@ function paintLeaves(): Uint8Array {
       }
     }
   });
+
+  if (winter) {
+    /** Snow lying on what a cell already shows. */
+    const snowOn = (c: Cell, dabs: number, r: number, where: (i: number) => [number, number], strength = 0.85) => cell(c, () => {
+      g.globalCompositeOperation = "source-atop";
+      for (let i = 0; i < dabs; i++) {
+        const [x, y] = where(i), b = 232 + rnd() * 23;
+        g.fillStyle = `rgba(${b - 6},${b},${Math.min(255, b + 6)},${strength * (0.6 + rnd() * 0.4)})`;
+        g.beginPath();
+        g.ellipse(x, y, r * (0.6 + rnd() * 0.8), r * (0.35 + rnd() * 0.4), rnd() * 0.8 - 0.4, 0, 6.283);
+        g.fill();
+      }
+    });
+    /** Bare twigs, forking outwards from a point, white with frost. */
+    const twigs = (c: Cell, from: [number, number], turns: number[], len: number, wood: RGB) => cell(c, () => {
+      g.clearRect(0, 0, PX, PX);
+      g.lineCap = "round";
+      const grow = (x: number, y: number, turn: number, l: number, w: number) => {
+        const ex = x + Math.cos(turn) * l, ey = y + Math.sin(turn) * l;
+        g.strokeStyle = css(wood, 0.8 + rnd() * 0.3);
+        g.lineWidth = w;
+        g.beginPath(); g.moveTo(x, y); g.lineTo(ex, ey); g.stroke();
+        g.strokeStyle = `rgba(236,242,250,${w > 3.5 ? 0.6 : 0.95})`; // frost along the upper side
+        g.lineWidth = Math.max(1.8, w * 0.65);
+        g.beginPath(); g.moveTo(x, y - w * 0.4); g.lineTo(ex, ey - w * 0.4); g.stroke();
+        if (l < 13) return;
+        for (let i = 0; i < 3; i++) grow(x + (ex - x) * (0.45 + i * 0.27), y + (ey - y) * (0.45 + i * 0.27), turn + (i === 2 ? 0.1 : i ? -0.65 : 0.65) + (rnd() - 0.5) * 0.5, l * (0.58 + rnd() * 0.12), Math.max(2.2, w * 0.68));
+      };
+      for (const t of turns) grow(...from, t, len, 5);
+    });
+    cell(CELL.spruce, () => g.clearRect(0, 0, PX, PX));
+    branch(CELL.spruce, [58, 92, 68], 10);
+    snowOn(CELL.spruce, 210, 9, () => { const x = 14 + rnd() * 215; return [x, 128 + (rnd() - 0.5) * 150 * (1 - x / 270)]; });
+    cell(CELL.spruceFar, () => g.clearRect(0, 0, PX, PX));
+    conifer(CELL.spruceFar, [66, 100, 74], 74, 0.12);
+    snowOn(CELL.spruceFar, 330, 8, () => { const t = Math.sqrt(rnd()), tier = Math.floor(t * 11) / 11 + 0.03; return [128 + (rnd() * 2 - 1) * (6 + tier * 70), 10 + tier * 226 + rnd() * 7]; });
+    // Larches have dropped their needles; birches too.
+    twigs(CELL.larch, [4, 128], [0, 0.22, -0.22], 92, [112, 92, 74]);
+    cell(CELL.larchFar, () => {
+      g.clearRect(0, 0, PX, PX);
+      g.fillStyle = "#6a5746";
+      g.fillRect(125, 10, 6, 244);
+      for (let i = 0; i < 260; i++) {
+        const t = rnd(), y = 14 + t * 214, s = rnd() < 0.5 ? -1 : 1, l = (6 + t * 62) * (0.6 + rnd() * 0.5);
+        g.strokeStyle = i % 3 ? "rgba(226,233,242,0.95)" : css([126, 106, 88], 0.8 + rnd() * 0.4);
+        g.lineWidth = 2.4;
+        g.beginPath(); g.moveTo(128, y); g.lineTo(128 + s * l, y - l * 0.12 + rnd() * 6); g.stroke();
+      }
+    });
+    twigs(CELL.birch, [128, 236], [-1.57, -2.2, -0.94, -1.9, -1.24], 74, [120, 108, 100]);
+    cell(CELL.hedge, () => g.clearRect(0, 0, PX, PX));
+    clump(CELL.hedge, 760, 19, 7, [34, 46, 34], [70, 86, 62]);
+    snowOn(CELL.hedge, 520, 10, () => { const a = rnd() * 6.283, r = 110 * Math.sqrt(rnd()); return [128 + Math.cos(a) * r, 128 + Math.sin(a) * r * 0.9 - 14]; });
+  }
 
   // Fill what's see-through with each cell's own average, so small far-off copies don't go grey at the edges.
   const data = new Uint8Array(g.getImageData(0, 0, size, size).data.buffer);
@@ -426,9 +480,9 @@ export class Plants {
   private at: [number, number] | null = null;
   private stale = false;
 
-  constructor(scene: Scene, kinds: PlantKind[], private readonly range: { near: number; far: number }, adopt: (m: AbstractMesh[]) => void) {
+  constructor(scene: Scene, kinds: PlantKind[], private readonly range: { near: number; far: number }, adopt: (m: AbstractMesh[]) => void, winter = false) {
     const size = PX * GRID;
-    const tex = new RawTexture(paintLeaves(), size, size, Constants.TEXTUREFORMAT_RGBA, scene, true, false, Texture.TRILINEAR_SAMPLINGMODE);
+    const tex = new RawTexture(paintLeaves(winter), size, size, Constants.TEXTUREFORMAT_RGBA, scene, true, false, Texture.TRILINEAR_SAMPLINGMODE);
     tex.hasAlpha = true;
     tex.anisotropicFilteringLevel = 4;
     tex.wrapU = tex.wrapV = Texture.CLAMP_ADDRESSMODE;

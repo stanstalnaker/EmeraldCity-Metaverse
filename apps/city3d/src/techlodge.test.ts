@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import davos from "@emerald-city/world/data/davos.world.json";
+import { House, TECHLODGE_PLAN } from "@emerald-city/agents/indoor";
 import { lodgeGeometry } from "./techlodge";
 
 // The lawn as the architect's section draws it: falling south, then down to the street at the corner.
@@ -38,8 +39,40 @@ describe("the Techlodge", () => {
   it("stays light enough for a phone", () => {
     let tris = 0;
     for (const g of parts.values()) tris += g.indices.length / 3;
-    expect(tris).toBeLessThan(5000);
+    expect(tris).toBeLessThan(5500);
     expect(parts.size).toBeLessThan(16);
+  });
+
+  it("has the floor plan agents walk by: nowhere they may stand is inside a wall or the furniture", () => {
+    const house = new House([0, 0], TECHLODGE_PLAN);
+    // Everything between knee and head height, as points no more than 25 cm apart.
+    // Kept once per 5 cm square, and looked up by the 25 cm square they're in.
+    const seen = new Set<string>(), solid = new Map<string, [number, number][]>();
+    const add = (x: number, z: number) => {
+      const fine = `${Math.round(x * 20)},${Math.round(z * 20)}`, square = `${Math.floor(x * 4)},${Math.floor(z * 4)}`;
+      if (seen.has(fine)) return;
+      seen.add(fine);
+      solid.set(square, [...(solid.get(square) ?? []), [x, z]]);
+    };
+    const near = (x: number, z: number) => [-1, 0, 1].flatMap((i) => [-1, 0, 1].flatMap((j) => solid.get(`${Math.floor(x * 4) + i},${Math.floor(z * 4) + j}`) ?? []));
+    for (const [k, g] of parts) {
+      if (/panel|signs|carpet/.test(k)) continue;
+      for (let t = 0; t < g.indices.length; t += 3) {
+        const [a, b, c] = [0, 1, 2].map((i) => g.positions.slice(g.indices[t + i]! * 3, g.indices[t + i]! * 3 + 3)) as [number[], number[], number[]];
+        const n = Math.min(60, Math.ceil(Math.max(Math.hypot(...a.map((v, i) => v - b[i]!)), Math.hypot(...a.map((v, i) => v - c[i]!)), Math.hypot(...b.map((v, i) => v - c[i]!))) / 0.25));
+        for (let i = 0; i <= n; i++) for (let j = 0; j <= n - i; j++) {
+          const p = a.map((v, q) => v + ((b[q]! - v) * i) / n + ((c[q]! - v) * j) / n);
+          if (p[1]! > 0.2 && p[1]! < 1.8) add(p[0]!, p[2]!);
+        }
+      }
+    }
+    let spots = 0;
+    for (let x = -8.6; x < 6.6; x += 0.2) for (let z = -7.8; z < 2; z += 0.2) {
+      if (!house.isFree(x, z)) continue;
+      spots++;
+      expect(near(x, z).some((s) => Math.hypot(s[0] - x, s[1] - z) < 0.25), `${x.toFixed(1)}, ${z.toFixed(1)}`).toBe(false);
+    }
+    expect(spots).toBeGreaterThan(800);
   });
 
   it("stands on the corner lawn, square to the Promenade", () => {

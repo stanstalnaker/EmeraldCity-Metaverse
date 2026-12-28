@@ -58,7 +58,9 @@ export interface RealismOptions {
   detail?: boolean;
   /** Direction the sunlight travels (default: late-morning sun for the city). */
   sunDirection?: Vector3;
-  /** Size of the sky box; must stay inside the camera's far plane (default 9000). */
+  /** A pale winter sky, with light cloud, in place of a deep blue one. */
+  hazy?: boolean;
+  /** Width of the sky dome; must stay inside the camera's far plane (default 9000). */
   skySize?: number;
   shadowMapSize?: number;
   cascades?: number;
@@ -81,10 +83,11 @@ export function setupRealism(scene: Scene, camera: Camera, engineKind: "webgpu" 
   skyMat.sunPosition = SUN.scale(-1000);
   // Babylon's sky tonemaps by log2(2 / luminance^4): 1 gave a dusk-dark zenith, ~0.55 reads as day.
   skyMat.turbidity = 5;
-  skyMat.luminance = 0.55;
+  skyMat.luminance = opts.hazy ? 0.3 : 0.55;
   skyMat.rayleigh = 2;
   skyMat.mieDirectionalG = 0.82;
-  const sky = MeshBuilder.CreateBox("skyBox", { size: opts.skySize ?? 9000 }, scene);
+  // A dome of small panes: on a box, a face partly behind the camera came out one flat blue.
+  const sky = MeshBuilder.CreateSphere("skyBox", { diameter: opts.skySize ?? 9000, segments: 24, sideOrientation: Mesh.BACKSIDE }, scene);
   sky.material = skyMat;
   sky.infiniteDistance = true;
   sky.isPickable = false;
@@ -402,7 +405,7 @@ export function setupRealism(scene: Scene, camera: Camera, engineKind: "webgpu" 
         scene.fogColor.copyFrom(base.fog);
         scene.fogDensity = base.fogDensity;
         skyMat.turbidity = 5;
-        skyMat.luminance = 0.55;
+        skyMat.luminance = opts.hazy ? 0.3 : 0.55;
         ip.exposure = 0.9;
         pipeline.bloomThreshold = 1.4;
         pipeline.bloomWeight = 0.06;

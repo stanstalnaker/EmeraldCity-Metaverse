@@ -5,7 +5,7 @@
  *
  * ?world=davos|bermuda  other worlds (default Emerald City) · ?look=legacy  flat legacy lighting for comparison · ?renderer=webgl  force WebGL2 · ?shot  no HUD
  * ?off=ssao,shadows,detail  switch individual effects off (debugging) · ?fly&pos=x,y,z&yaw=&pitch=  camera
- * ?mood=day|golden|night  time of day (T cycles) · ?intro  replay the arrival flight · ?skip_intro  skip it
+ * ?mood=auto|day|golden|night  time of day (T cycles; auto follows local time) · ?intro  replay the arrival flight · ?skip_intro  skip it
  */
 import { Ray, Scene, Tools, UniversalCamera, Vector3, type AbstractMesh } from "@babylonjs/core";
 import type { Portal, ScreenContent, TeleportDestination, Venue, WorldManifest } from "@emerald-city/world";
@@ -35,6 +35,8 @@ import { setupInteractions } from "./interactions";
 import { MAP_STOPS, setupHud } from "./hud";
 import { setupMap, type MapMarker } from "./map";
 import { createEngine } from "./engine";
+import { moodAt } from "./daylight";
+import { buildSnowfall } from "./snowfall";
 import { MOODS, setupLegacyLook, setupRealism, type Mood } from "./realism";
 import { flyIn, placeCard, PLACE_BLURBS, wantsFlight } from "./arrival";
 import { WorldStreamer } from "./streaming";
@@ -111,10 +113,10 @@ async function main() {
     : setupRealism(scene, camera, kind, {
         shadows: q.shadows && !off.has("shadows"), ssao: q.ssao && !off.has("ssao"), detail: params.has("detail"),
         shadowMapSize: q.shadowMapSize, cascades: q.cascades, msaa: q.msaa,
-        // Mountains read best under a lower sun; the sky box must fit inside the larger far plane.
+        // Mountains read best under a lower sun; the sky dome must fit inside the 24 km far plane.
         // In Davos the winter sun is low in the south-southeast (north is +z); islands get a higher sun.
         ...(world.terrain
-          ? { sunDirection: params.has("sun") ? new Vector3(...(params.get("sun")!.split(",").map(Number) as [number, number, number])) : world.environment?.style === "alpine" ? new Vector3(-0.3, -0.42, 0.86) : new Vector3(-0.4, -0.7, 0.5), skySize: 30000 }
+          ? { sunDirection: params.has("sun") ? new Vector3(...(params.get("sun")!.split(",").map(Number) as [number, number, number])) : world.environment?.style === "alpine" ? new Vector3(-0.3, -0.42, 0.86) : new Vector3(-0.4, -0.7, 0.5), skySize: 27000, hazy: !!world.environment?.winter }
           : {}),
       });
 
@@ -130,7 +132,8 @@ async function main() {
   if (world.environment?.style === "alpine") scene.fogColor.set(0.7, 0.8, 0.92);
   else if (world.terrain && !legacyLook) scene.fogColor.set(0.66, 0.82, 0.93); // sea haze
 
-  // Time of day: Day, Golden hour, Emerald night (T, Settings, ?mood=). Remembered on this device.
+  // Time of day: by the sun over the world's own place (auto), or Day, Golden hour, Emerald night by
+  // hand (T, Settings, ?mood=). A choice is remembered on this device.
   const store = (k: string, v?: string) => {
     try {
       if (v === undefined) return localStorage.getItem(k);
@@ -141,7 +144,10 @@ async function main() {
     return null;
   };
   const isMood = (m: string | null): m is Mood => MOODS.some((x) => x.id === m);
-  let mood: Mood = isMood(params.get("mood")) ? (params.get("mood") as Mood) : isMood(store("ec.mood")) ? (store("ec.mood") as Mood) : "day";
+  const asked = params.get("mood") ?? store("ec.mood");
+  let autoMood = !isMood(asked);
+  const localMood = () => moodAt(new Date(), world.environment?.place);
+  let mood: Mood = isMood(asked) ? asked : localMood();
   if (look.setMood && mood !== "day") look.setMood(mood);
 
   // Emerald City's deluxe glass villas (in place of the 2017 type-4 houses).
@@ -164,12 +170,13 @@ async function main() {
     look.adopt(landscape.meshes);
     const ground = (x: number, z: number) => landscape.surfaceAt(x, z) ?? landscape.groundAt(x, z) ?? 0;
     const tropical = world.terrain?.style === "tropical";
+    const winter = !!world.environment?.winter;
     const sea = world.environment?.water?.find((w) => w.kind === "ocean")?.center[1] ?? null;
     const adopt = (m: AbstractMesh[]) => look.adopt(m), release = (m: AbstractMesh[]) => look.release(m);
-    if (landscape.tiles && landscape.groundMaterial) groundTiles = buildTiles(scene, world.terrain!, landscape.tiles, landscape.groundMaterial, sea, reach.ground, adopt, release, landscape.groundAt);
+    if (landscape.tiles && landscape.groundMaterial) groundTiles = buildTiles(scene, world.terrain!, landscape.tiles, landscape.groundMaterial, sea, reach.ground, adopt, release, landscape.groundAt, winter);
     if (world.trees && !params.has("lite")) {
       const kinds: PlantKind[] = tropical ? ["palm", "palmetto", "cedar", "poinciana", "broadleaf", "hibiscus", "oleander", "bougainvillea", "hedge", "agave"] : ["spruce", "larch", "birch", "hedge"];
-      plants = new Plants(scene, kinds, { near: reach.tree, far: tropical ? reach.trees : reach.trees * 2.2 }, adopt);
+      plants = new Plants(scene, kinds, { near: reach.tree, far: tropical ? reach.trees : reach.trees * 2.2 }, adopt, winter);
       const own = new Map<PlantKind, Plant[]>();
       world.trees.instances.forEach(([x, y, z, k], i) => {
         // The valley's woods are spruce with larch among them; Ariel Sands keeps its palms.
@@ -177,6 +184,12 @@ async function main() {
         (own.get(kind) ?? own.set(kind, []).get(kind)!).push([x, y, z, tropical ? k * 0.95 : k, (i * 2.399) % 6.283, ((i * 37) % 100) / 100]);
       });
       if (tropical) arielGarden(own, ground);
+      // The AGENT's garden: a tall spruce, frosted birches and low shrubs behind the stone walls.
+      const agent = world.pavilions?.find((p) => p.kind === "agent");
+      if (agent) for (const [kind, x, z, k, turn] of [["spruce", -10.6, -3, 1, 0.4], ["birch", -9.8, 5.5, 1.05, 2], ["birch", 7.6, 9.6, 1.1, 4], ["birch", 0.5, -12.6, 0.8, 1], ["hedge", -8.2, -4.1, 0.8, 1], ["hedge", -7.4, -5.2, 0.6, 3], ["hedge", -4.4, -8, 0.7, 5], ["hedge", -0.4, -8.7, 0.6, 2]] as [PlantKind, number, number, number, number][]) {
+        const px = agent.position[0] + x, pz = agent.position[2] + z;
+        (own.get(kind) ?? own.set(kind, []).get(kind)!).push([px, ground(px, pz), pz, k, turn, 0.6]);
+      }
       plants.set("world", own);
     }
     // A real town from OpenStreetMap: buildings, streets, railway and river on the terrain.
@@ -184,7 +197,7 @@ async function main() {
     if (world.osm && townUrl && !params.has("notown")) {
       mapTown = (await (await fetch(townUrl)).json()) as OsmTown;
       town = buildTown(scene, mapTown, ground, {
-        style: tropical ? "tropical" : "alpine", sea, tiles: landscape.tiles, plants, near: reach.near, far: reach.far, planting: tropical ? reach.trees : reach.near,
+        style: tropical ? "tropical" : "alpine", winter, keepClear: world.pavilions?.filter((p) => p.kind === "agent").map((p) => [p.position[0], p.position[2], 13.5]), sea, tiles: landscape.tiles, plants, near: reach.near, far: reach.far, planting: tropical ? reach.trees : reach.near,
         venues: WORLDS[worldSlug]!.venues?.map((v) => (v.year < 2027 ? { ...v, name: `${v.name} (${v.year})` } : v)), adopt, release,
       });
       // The houses along the Promenade, as places to go.
@@ -197,7 +210,7 @@ async function main() {
     // Hub Culture's pavilions (the ICON, the AGENT) on their open ground.
     if (world.pavilions?.length) {
       const ground = (x: number, z: number) => landscape.surfaceAt(x, z) ?? landscape.groundAt(x, z) ?? 0;
-      const pav = buildPavilions(scene, world.pavilions, ground);
+      const pav = buildPavilions(scene, world.pavilions, ground, winter);
       landscape.meshes.push(...pav);
       look.adopt(pav);
     }
@@ -449,25 +462,41 @@ async function main() {
     () => camera.position,
   );
   const moodButtons = document.querySelectorAll<HTMLButtonElement>("#mood-seg button");
-  const showMood = () => moodButtons.forEach((b) => b.classList.toggle("on", b.dataset.mood === mood));
+  const showMood = () => moodButtons.forEach((b) => b.classList.toggle("on", b.dataset.mood === (autoMood ? "auto" : mood)));
+  const snowfall = world.environment?.winter && !legacyLook && !matchMedia("(prefers-reduced-motion: reduce)").matches
+    ? buildSnowfall(scene, camera, q.quality === "low" ? 700 : q.quality === "medium" ? 1500 : 2400)
+    : null;
+  const lightSnow = () => snowfall?.setLight(mood === "day" ? 1 : mood === "golden" ? 0.8 : 0.32);
+  lightSnow();
   const setMood = (m: Mood, announce = true) => {
     if (!look.setMood) return;
     mood = m;
+    lightSnow();
     look.setMood(m);
     // The underwater effect hands the haze back to this when you surface.
     fogBase.color.copyFrom(scene.fogColor);
     fogBase.density = scene.fogDensity;
-    store("ec.mood", m);
     showMood();
-    if (announce) card.show("Time of day", MOODS.find((x) => x.id === m)!.label);
+    if (announce) card.show(autoMood ? "Local time" : "Time of day", MOODS.find((x) => x.id === m)!.label);
+  };
+  /** What someone picks: a time of day, or the real one where this world is. */
+  const chooseMood = (m: string) => {
+    autoMood = m === "auto";
+    store("ec.mood", m);
+    setMood(autoMood ? localMood() : (m as Mood));
   };
   if (look.setMood) {
     showMood();
-    moodButtons.forEach((b) => (b.onclick = () => setMood(b.dataset.mood as Mood)));
+    moodButtons.forEach((b) => (b.onclick = () => chooseMood(b.dataset.mood!)));
+    // Evening falls while you are here.
+    setInterval(() => autoMood && localMood() !== mood && setMood(localMood()), 60_000);
     window.addEventListener("keydown", (e) => {
       const t = e.target as HTMLElement | null;
       if ((t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === "t" || e.key === "T") setMood(MOODS[(MOODS.findIndex((x) => x.id === mood) + 1) % MOODS.length]!.id);
+      if (e.key === "t" || e.key === "T") {
+        const all = ["auto", ...MOODS.map((x) => x.id)];
+        chooseMood(all[(all.indexOf(autoMood ? "auto" : mood) + 1) % all.length]!);
+      }
     });
   } else document.getElementById("mood-seg")?.closest(".row")?.remove();
   // Local development: a handle for scripted checks (screenshots from set viewpoints).
@@ -736,7 +765,11 @@ async function startPeople(scene: Scene, camera: UniversalCamera, w: WorldManife
     if (chatChannel() === "zeke") {
       chatLine(`You: ${text}`, "chat", "zeke");
       const wait = chatLine("Zeke is thinking…", "system", "zeke");
-      const answer = await people.askZeke(text).finally(() => wait.remove());
+      const slow = setTimeout(() => (wait.textContent = "Zeke is on his way…"), 7000);
+      const answer = await people.askZeke(text).finally(() => {
+        clearTimeout(slow);
+        wait.remove();
+      });
       chatLine(`Zeke: ${answer}`, "zeke");
     } else people.say(text);
   };

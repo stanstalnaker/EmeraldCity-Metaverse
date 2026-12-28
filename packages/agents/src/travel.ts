@@ -21,9 +21,12 @@ export const TRAVEL = {
   flyUpTo: 600,
   /** An agent asked to walk further than this would take many minutes: go by distance instead. */
   walkAtMost: 300,
-  flySpeed: 14,
-  /** Cruising height above the ground while flying. */
-  flyHeight: 9,
+  /** Faster than people fly (28 m/s), so an agent can catch up with one. */
+  flySpeed: 45,
+  /** Cruising height above the ground while flying: over the rooftops. */
+  flyHeight: 24,
+  /** Going to a person is quicker: walk (briskly) only the last few steps, fly across the neighbourhood, else teleport. */
+  person: { walkUpTo: 25, flyUpTo: 250, walkSpeed: 2.6, /** Seconds of chasing someone on the move before teleporting to them. */ chase: 8 },
 } as const;
 
 /** The way to cover a distance when the agent didn't choose. */
@@ -33,9 +36,24 @@ export function autoMode(distance: number): TravelMode {
   return "teleport";
 }
 
+/** The way to reach a person who is waiting, or on the move: seconds, however far away they are. */
+export function modeToPerson(mode: TravelRequest, distance: number, chasing = 0): TravelRequest {
+  const asked = sensibleMode(mode, distance);
+  if (asked === "walk" || asked === "teleport") return asked;
+  if (chasing > TRAVEL.person.chase) return "teleport";
+  if (asked === "auto" && distance <= TRAVEL.person.walkUpTo) return "walk";
+  return distance <= TRAVEL.person.flyUpTo ? "fly" : "teleport";
+}
+
 /** The mode for a trip an agent chose: as asked, except a walk too long to be of use to anyone. */
 export function sensibleMode(mode: TravelRequest, distance: number): TravelRequest {
   return mode === "walk" && distance > TRAVEL.walkAtMost ? "auto" : mode;
+}
+
+/** The mode for a trip into, out of or within a house: nobody flies through a roof. */
+export function indoorMode(mode: TravelRequest, distance: number): TravelRequest {
+  const m = mode === "auto" ? autoMode(distance) : mode;
+  return m === "fly" ? (distance <= TRAVEL.walkUpTo ? "walk" : "teleport") : m;
 }
 
 /** Reads a mode from free text ("fly", "Teleport", "go"): anything unknown is auto. */
@@ -98,8 +116,8 @@ export class Journey {
     if (this.mode !== "fly") return { ...s, lift: 0 };
     this.flown = Math.min(this.length, this.flown + dt * TRAVEL.flySpeed);
     // Lift off over the first stretch, cruise, and land over the last.
-    const ramp = Math.max(1, Math.min(30, this.length / 3));
-    const lift = s.done ? 0 : TRAVEL.flyHeight * Math.min(1, this.flown / ramp, (this.length - this.flown) / ramp);
+    const ramp = Math.max(1, Math.min(60, this.length / 3)), height = Math.min(TRAVEL.flyHeight, 4 + this.length / 6);
+    const lift = s.done ? 0 : height * Math.min(1, this.flown / ramp, (this.length - this.flown) / ramp);
     return { ...s, lift: Math.max(0, lift) };
   }
 }

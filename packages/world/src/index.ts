@@ -163,6 +163,10 @@ export interface WorldEnvironment {
   style: "alpine" | "tropical" | "temperate";
   snowline?: number;
   treeline?: number;
+  /** Snow on the ground, the roofs and the trees, and light flakes falling. */
+  winter?: boolean;
+  /** Latitude and longitude, for day and night by local time. */
+  place?: [number, number];
   fog?: number;
   water?: { kind: "lake" | "ocean"; center: [number, number, number]; radius: number; /** Real shoreline, for lakes. */ ring?: [number, number][] }[];
 }

@@ -58,6 +58,9 @@ interface Avatar {
 
 const SEND_EVERY_MS = 150;
 
+/** How long to wait for Zeke. Longer than zeke-host's own limit (host.ts answerWithinMs), so his reply arrives first. */
+const ZEKE_WAIT_MS = 45_000;
+
 export class People {
   private ws: WebSocket | null = null;
   private self: Actor | null = null;
@@ -284,20 +287,20 @@ export class People {
 
   /** Ask Zeke (the presence service "zeke"). */
   askZeke(text: string): Promise<string> {
-    return this.ask("zeke", text, "concierge");
+    return this.ask("zeke", text, "concierge", ZEKE_WAIT_MS);
   }
 
   /** Ask an agent (by HubID, or a named service) something; resolves with its reply. */
-  ask(to: number | string, text: string, intent = "chat"): Promise<string> {
-    if (!this.connected) return Promise.resolve("You're not connected to the city right now.");
+  ask(to: number | string, text: string, intent = "chat", waitMs = 30_000): Promise<string> {
+    if (!this.connected) return Promise.resolve(to === "zeke" ? "The city is still loading around you. Give it a few seconds and ask me again." : "You're not connected to the city right now.");
     const id = `z${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
     const name = to === "zeke" ? "Zeke" : this.avatars.get(Number(to))?.actor.displayName ?? "The agent";
     return new Promise((resolve) => {
       this.pending.set(id, resolve);
       this.send({ t: "request", to, id, body: { text, intent, room: this.room } });
       setTimeout(() => {
-        if (this.pending.delete(id)) resolve(`${name} didn't answer in time.`);
-      }, 30000);
+        if (this.pending.delete(id)) resolve(to === "zeke" ? "I'm still on my way. Give me a few seconds and ask me again." : `${name} didn't answer in time.`);
+      }, waitMs);
     });
   }
 

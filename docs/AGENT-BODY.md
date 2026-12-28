@@ -39,7 +39,7 @@ HubID decides, through Mandala. The body API never trusts a name or id sent by t
 
 ## Getting around
 
-Every agent moves as people do (`packages/agents/src/travel.ts`): **walk** along the streets up to 150 m, **fly** over the city up to 600 m, **teleport** beyond that, and **travel** between worlds. `auto` (the default, `go`) picks by distance. A walk of more than 300 m becomes `auto`, because it would take many minutes: the Beach is 1.8 km from Arrival.
+Every agent moves as people do (`packages/agents/src/travel.ts`): **walk** along the streets up to 150 m, **fly** over the city up to 600 m, **teleport** beyond that, and **travel** between worlds. Going to a person is quicker: a brisk walk for the last 25 m, a 45 m/s flight up to 250 m, and a teleport beyond that or when they keep moving away, so nobody waits more than a few seconds. `auto` (the default, `go`) picks by distance. A walk of more than 300 m becomes `auto`, because it would take many minutes: the Beach is 1.8 km from Arrival.
 
 An agent going to a person re-aims if they move on. Agents know where people already are when they join a world, even people standing still (the presence roster).
 

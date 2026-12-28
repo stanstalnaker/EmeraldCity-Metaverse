@@ -76,6 +76,10 @@ const WAYS: Record<string, RGB> = {
 const URBAN = new Set(["primary", "secondary", "tertiary", "residential", "living_street", "unclassified"]);
 const LIT = new Set(["primary", "secondary", "tertiary", "pedestrian", "living_street"]);
 const PAVEMENT: RGB = [0.56, 0.55, 0.53];
+/** In winter, ploughed roads show wet asphalt, side streets some snow, and paths are trodden white. */
+const TRODDEN: RGB = [0.72, 0.75, 0.8];
+const snowed = (c: string): number => (["footway", "path", "steps", "track", "cycleway", "pedestrian"].includes(c) ? 0.92 : ["residential", "service", "living_street", "unclassified"].includes(c) ? 0.38 : 0.06);
+const under = (c: RGB, k: number): RGB => c.map((v, i) => v * (1 - k) + TRODDEN[i]! * k) as RGB;
 
 export type Archetype = "chalet" | "apartment" | "modern" | "hotel" | "commercial" | "shed" | "church" | "hub";
 
@@ -384,11 +388,21 @@ function facadeAtlas(scene: Scene) {
 }
 
 /** Roofs: standing-seam metal (the Davos roof), slate courses, gravel; each a row repeating along u. */
-function roofAtlas(scene: Scene) {
+function roofAtlas(scene: Scene, winter: boolean) {
   const p = new Painter(scene, "town-roof", 512, ROOF_ROWS * ROW_PX);
   for (let row = 0; row < ROOF_ROWS; row++) {
     const y = row * ROW_PX;
-    if (row === RR.SEAM_GREY || row === RR.SEAM_RED) {
+    if (winter && row !== RR.LIME) {
+      // Snow lying on the roof, thinner towards the eaves (the bottom of the row), where the metal shows.
+      p.rect(0, y, 512, ROW_PX, "#dfe5ec", 0.9);
+      if (row === RR.GRAVEL) continue; // flat roofs take a single sample
+      p.noise(0, y, 512, ROW_PX, 500, 0.05, 0.05, 47 + row);
+      for (let x = 0; x < 512; x += 32) p.rect(x, y, 2, ROW_PX, "rgba(90,105,125,0.16)", 0.85);
+      for (let x = 0; x < 512; x += 8) {
+        const bare = 5 + 5 * hash(row * 97 + x) + 4 * Math.sin(x / 40);
+        p.rect(x, y + ROW_PX - bare, 8, bare, row === RR.SEAM_RED ? "#7a4636" : "#5b6065", 0.5, 0.4);
+      }
+    } else if (row === RR.SEAM_GREY || row === RR.SEAM_RED) {
       p.rect(0, y, 512, ROW_PX, row === RR.SEAM_GREY ? "#6c7175" : "#7a4636", 0.45, 0.55);
       for (let x = 0; x < 512; x += 32) {
         p.rect(x, y, 3, ROW_PX, row === RR.SEAM_GREY ? "#9aa0a4" : "#9a6050", 0.35, 0.6);
@@ -885,14 +899,14 @@ function balconies(a: [number, number], c: [number, number], len: number, share:
 }
 
 /** Far-off stand-in: walls and roof in plain colour (hidden wherever the detailed one is built). */
-function addMassing(b: OsmBuilding, ground: Ground, out: Builder, tropical: boolean) {
+function addMassing(b: OsmBuilding, ground: Ground, out: Builder, tropical: boolean, winter: boolean) {
   const n = b.ring.length;
   let cx = 0, cz = 0;
   for (const p of b.ring) (cx += p[0] / n), (cz += p[1] / n);
   const gs = b.ring.map(([x, z]) => ground(x, z)), minG = Math.min(...gs), maxG = Math.max(...gs);
   const top = (b.m ? minG + b.h : Math.max(minG + b.h + Math.min(maxG - minG, tropical ? 1 : 3), maxG + 2.7)), base = minG - 3;
   const wall: RGB = tropical ? PASTEL[Math.floor(hash(b.id + 1) * PASTEL.length)]! : b.h < 9 && b.roof === "pitched" && polygonArea(b.ring) < 260 ? [0.36, 0.27, 0.2] : PLASTER[Math.floor(hash(b.id + 1) * PLASTER.length)]!;
-  const w = wall.map((v) => v * (tropical ? 0.9 : 0.7)) as RGB, roof: RGB = tropical ? [0.95, 0.95, 0.93] : b.roof === "flat" ? [0.5, 0.49, 0.47] : [0.36, 0.37, 0.39];
+  const w = wall.map((v) => v * (tropical ? 0.9 : 0.7)) as RGB, roof: RGB = tropical ? [0.95, 0.95, 0.93] : winter ? [0.8, 0.84, 0.89] : b.roof === "flat" ? [0.5, 0.49, 0.47] : [0.36, 0.37, 0.39];
   const q = b.ring.map(([x, z]): [number, number] => [cx + (x - cx), cz + (z - cz)]);
   q.forEach((a, i) => {
     const c = q[(i + 1) % n]!, l = Math.hypot(c[0] - a[0], c[1] - a[1]);
@@ -957,6 +971,10 @@ function addWay(out: Builder, pts: [number, number][], width: number, colour: [n
 export interface TownOptions {
   /** Which kind of town: Alpine or Bermudian. */
   style: "alpine" | "tropical";
+  /** Snow on roofs, pavements and paths. */
+  winter?: boolean;
+  /** Ground where the town plants nothing: middle and radius. */
+  keepClear?: [number, number, number][];
   venues?: Venue[];
   /** Sea level: streets and piers over water stand above it. */
   sea?: number | null;
@@ -1077,7 +1095,7 @@ export function buildTown(scene: Scene, town: OsmTown, ground: Ground, o: TownOp
     return best;
   };
 
-  const facade = facadeAtlas(scene), roofTex = roofAtlas(scene);
+  const facade = facadeAtlas(scene), roofTex = roofAtlas(scene, o.winter ?? false);
   const mat = (name: string, opts: { atlas?: Painter; roughness?: number; zOffset?: number; glow?: RGB } = {}) => {
     const m = new PBRMaterial(name, scene);
     m.albedoColor = Color3.White();
@@ -1132,7 +1150,7 @@ export function buildTown(scene: Scene, town: OsmTown, ground: Ground, o: TownOp
       }
     }
     for (const r of c.roads) {
-      const minor = r.w < 3, colour = WAYS[r.c] ?? WAYS.residential!;
+      const minor = r.w < 3, bare = WAYS[r.c] ?? WAYS.residential!, colour = o.winter ? under(bare, snowed(r.c)) : bare;
       const wet = sea !== null && (r.c === "pier" || r.p.some(([x, z]) => ground(x, z) < sea + 0.3));
       if (wet) {
         addWay(decks, r.p, r.w, colour, r.c === "pier" ? 0.15 : 0.5, roadGround, 8, 0.7);
@@ -1140,7 +1158,7 @@ export function buildTown(scene: Scene, town: OsmTown, ground: Ground, o: TownOp
       }
       if (URBAN.has(r.c) && !r.bridge && !(tropical && r.w < 6)) {
         const pw = tropical ? 1.2 : 1.7;
-        for (const e of [1, -1]) addWay(ways, r.p, pw, PAVEMENT, 0.13, ground, 2.6, 0, e * (r.w + pw) / 2);
+        for (const e of [1, -1]) addWay(ways, r.p, pw, o.winter ? TRODDEN : PAVEMENT, 0.13, ground, 2.6, 0, e * (r.w + pw) / 2);
       }
       addWay(ways, r.p, r.w, colour, minor ? 0.11 : 0.19, ground, minor ? 4 : 2.6);
       if (!LIT.has(r.c)) continue;
@@ -1249,6 +1267,7 @@ export function buildTown(scene: Scene, town: OsmTown, ground: Ground, o: TownOp
         for (let t = 0; t <= n; t++) dot(ax + ((bx - ax) * t) / n, az + ((bz - az) * t) / n, r.w / 2 + 1.2);
       }
     }
+    for (const [x, z, r] of o.keepClear ?? []) dot(x, z, r);
     return (x, z) => {
       const i = Math.floor((x - x0) / 2), j = Math.floor((z - z0) / 2);
       return i < 0 || j < 0 || i >= W || j >= W || bits[j * W + i] === 1;
@@ -1342,7 +1361,7 @@ export function buildTown(scene: Scene, town: OsmTown, ground: Ground, o: TownOp
         c.index.clear();
         for (const [k, list] of c.b) {
           const from = b.indices.length;
-          for (const q of list) addMassing(q, ground, b, tropical);
+          for (const q of list) addMassing(q, ground, b, tropical, o.winter ?? false);
           c.index.set(k, b.indices.slice(from));
         }
         c.built = true;

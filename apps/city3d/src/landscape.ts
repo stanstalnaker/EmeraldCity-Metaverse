@@ -97,8 +97,8 @@ export async function buildLandscape(scene: Scene, world: WorldManifest, heightm
         const meadow: [number, number, number] = [0.3, 0.33, 0.19];
         const rock: [number, number, number] = [0.42, 0.4, 0.38];
         const base = meadow.map((m, i) => m * (1 - steep) + rock[i]! * steep) as [number, number, number];
-        // November: a light snow cover in the valley too.
-        const dust = 0.12 * (1 - steep);
+        // The valley floor: under snow in winter, a light dusting otherwise.
+        const dust = env?.winter ? 0.88 * (1 - steep * 0.8) : 0.12 * (1 - steep);
         col = base.map((b) => b * (1 - Math.max(snow, dust)) + 0.92 * Math.max(snow, dust)) as [number, number, number];
       } else {
         const water = env?.water?.[0]?.center[1] ?? 0;
@@ -120,7 +120,7 @@ export async function buildLandscape(scene: Scene, world: WorldManifest, heightm
     const mat = new StandardMaterial("terrain-mat", scene);
     mat.diffuseColor = Color3.White();
     // Meadow detail: soft patches and grass speckle tiled every ~70 m, so the ground stops reading as paint.
-    mat.diffuseTexture = meadowTexture(scene, 1, 1);
+    mat.diffuseTexture = env?.winter ? snowTexture(scene) : meadowTexture(scene, 1, 1);
     mat.specularColor = new Color3(0.05, 0.05, 0.05);
     ground.material = groundMaterial = mat;
     ground.receiveShadows = true;
@@ -609,6 +609,24 @@ function portal(scene: Scene, p: Portal): Mesh[] {
 }
 
 /** A tileable mottled texture around mid-grey-white: soft light and dark patches plus fine speckle. */
+/** Lying snow: faint wind ripples and grain. */
+function snowTexture(scene: Scene): Texture {
+  const S = 512, t = new DynamicTexture("snow-cover", { width: S, height: S }, scene, true), g = t.getContext() as CanvasRenderingContext2D;
+  const im = g.createImageData(S, S), k = (2 * Math.PI) / S;
+  let seed = 31;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let y = 0; y < S; y++)
+    for (let x = 0; x < S; x++) {
+      const v = 246 + 4 * Math.sin(k * (3 * x + 2 * y) + 2 * Math.sin(k * 2 * y)) + 3 * Math.sin(k * (11 * x - 7 * y) + Math.sin(k * 5 * x)) + (rnd() - 0.5) * 7, i = (y * S + x) * 4;
+      im.data.set([v - 2, v, v + 3, 255], i);
+    }
+  g.putImageData(im, 0, 0);
+  t.update();
+  t.wrapU = t.wrapV = Texture.WRAP_ADDRESSMODE;
+  t.anisotropicFilteringLevel = 8;
+  return t;
+}
+
 function meadowTexture(scene: Scene, uScale: number, vScale: number): Texture {
   const S = 512;
   const t = new DynamicTexture("meadow", { width: S, height: S }, scene, true);

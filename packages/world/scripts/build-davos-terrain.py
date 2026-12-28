@@ -131,7 +131,7 @@ def solid(raw):
     vol = sum(float(np.dot(v[a] - c, np.cross(v[b] - c, v[d] - c))) for a, b, d in tris)
     # In this frame (x, y up, z north) a solid whose faces turn outwards has one sign: flip if not.
     sign = 1 if vol > 0 else -1
-    planes, walls = {}, {}
+    planes, walls = {}, []
     for a, b, d in tris:
         n = np.cross(v[b] - v[a], v[d] - v[a]) * sign
         area = float(np.linalg.norm(n)) / 2
@@ -147,9 +147,7 @@ def solid(raw):
         elif abs(n[1]) <= 0.08:
             l = math.hypot(n[0], n[2])
             nx, nz = n[0] / l, n[2] / l
-            off = nx * (v[a][0] - c[0]) + nz * (v[a][2] - c[2])
-            key = (round(math.atan2(nz, nx) * 40), round(off * 5))
-            walls.setdefault(key, []).append((area, nx, nz, off, (a, b, d)))
+            walls.append((area, nx, nz, nx * (v[a][0] - c[0]) + nz * (v[a][2] - c[2]), (a, b, d)))
     roofs = []
     for group in planes.values():
         best = max(group, key=lambda g: g[0])[1]
@@ -157,9 +155,20 @@ def solid(raw):
             roofs.append((p.simplify(0.2), best))
     if not roofs:
         return None
+    # A wall is every piece lying in one upright plane, give or take the survey's own wobble: the
+    # largest piece sets the plane, so two halves of a facade can't end up in different walls.
+    sides = []
+    for t in sorted(walls, key=lambda t: -t[0]):
+        for side in sides:
+            _, nx, nz, off, _ = side[0]
+            if t[1] * nx + t[2] * nz > 0.998 and all(abs(nx * (v[i][0] - c[0]) + nz * (v[i][2] - c[2]) - off) < 0.2 for i in t[4]):
+                side.append(t)
+                break
+        else:
+            sides.append([t])
     panels = []
-    for group in walls.values():
-        _, nx, nz, off, _ = max(group, key=lambda g: g[0])
+    for group in sides:
+        _, nx, nz, off, _ = group[0]
         # Along the wall with its outside on the right: direction (dx, dz) with normal (dz, -dx).
         dx, dz = -nz, nx
         flat = []
@@ -167,7 +176,8 @@ def solid(raw):
             q = Polygon([((v[i][0] - c[0]) * dx + (v[i][2] - c[2]) * dz, v[i][1]) for i in t])
             if q.is_valid and q.area > 0.005:
                 flat.append(q.buffer(0.02, join_style=2))
-        for q in polys(unary_union(flat)):
+        # Shrunk back after joining, or the grown corners leave spikes that read as sloping wall ends.
+        for q in polys(unary_union(flat).buffer(-0.02, join_style=2)):
             q = q.simplify(0.12)
             xs = sorted({round(s, 2) for s, _ in q.exterior.coords})
             cuts = [xs[0]]
@@ -229,8 +239,43 @@ def encode(m, ring, ground):
     return {"o": [ox, oy, oz], "r": roofs, "w": walls}
 
 
-def measured(b, buildings, solids, tree, owners):
-    """The survey's walls and roofs for one footprint, shared solids cut along the footprints."""
+def share(foot, rings):
+    """Divide a surveyed block between the footprints standing in it: every part goes to the nearest."""
+    area = foot.buffer(0.3)
+    # Where footprints overlap, the smaller one (a wing or an annexe drawn on its own) keeps the overlap.
+    order = sorted(range(len(rings)), key=lambda k: rings[k].area)
+    parts, taken = [None] * len(rings), Polygon()
+    for k in order:
+        parts[k] = rings[k].intersection(area).difference(taken)
+        taken = taken.union(rings[k])
+    # Grow them all together, half a metre at a time, until they meet or the block is used up.
+    for _ in range(40):
+        if area.difference(unary_union(parts).buffer(0.05)).area < 0.5:
+            break
+        for k in order:
+            rest = unary_union([p for j, p in enumerate(parts) if j != k])
+            parts[k] = parts[k].buffer(0.5, join_style=2).intersection(area).difference(rest)
+    return parts
+
+
+def within(wall, part):
+    """The pieces of a wall that stand on one building's share, with their heights."""
+    x0, z0, x1, z1, t0, t1, lo = wall
+    line = LineString([(x0, z0), (x1, z1)])
+    if line.length < 0.05:
+        return []
+    cut, out = line.intersection(part.buffer(0.35)), []
+    for g in getattr(cut, "geoms", [cut]):
+        if g.geom_type != "LineString" or g.length < 0.2:
+            continue
+        s, e = sorted(line.project(Point(g.coords[i])) / line.length for i in (0, -1))
+        at = lambda t: (x0 + (x1 - x0) * t, z0 + (z1 - z0) * t)
+        out.append([*at(s), *at(e), t0 + (t1 - t0) * s, t0 + (t1 - t0) * e, lo])
+    return out
+
+
+def measured(b, buildings, solids, tree, owners, shares):
+    """The survey's walls and roofs for one footprint, shared solids divided between their footprints."""
     ring = Polygon(b["ring"]).buffer(0)
     roofs, walls, hits, cover = [], [], [], 0.0
     for i in tree.query(ring):
@@ -240,16 +285,16 @@ def measured(b, buildings, solids, tree, owners):
             continue
         hits.append(i)
         cover += over
-        rest = [buildings[k] for k in owners[i] if buildings[k] is not b]
-        if not rest:
+        if all(buildings[k] is b for k in owners[i]):
             roofs += s["roofs"]
             walls += s["walls"]
             continue
-        mine = ring.buffer(0.9).difference(unary_union([Polygon(q["ring"]).buffer(0) for q in rest]))
+        if i not in shares:
+            shares[i] = share(s["foot"], [Polygon(buildings[k]["ring"]).buffer(0) for k in owners[i]])
+        mine = shares[i][next(j for j, k in enumerate(owners[i]) if buildings[k] is b)]
         for p, pl in s["roofs"]:
             roofs += [(q.simplify(0.1), pl) for q in polys(p.intersection(mine)) if q.area > 0.8]
-        near = ring.buffer(1.2)
-        walls += [w for w in s["walls"] if near.contains(Point((w[0] + w[2]) / 2, (w[1] + w[3]) / 2))]
+        walls += [q for w in s["walls"] for q in within(w, mine)]
     if cover < 0.5 * ring.area or not roofs or not walls:
         return None, hits
     return {"roofs": roofs, "walls": walls}, hits
@@ -259,15 +304,23 @@ def ridge(m):
     return max(a * x + b * z + c for p, (a, b, c) in m["roofs"] for x, z in p.exterior.coords)
 
 
-def eaves(m, ys):
-    """Typical height of the wall tops above the lowest ground, weighted by length."""
-    w = sorted((min(q[4], q[5]), math.dist(q[:2], q[2:4])) for q in m["walls"])
-    half, run = sum(l for _, l in w) / 2, 0
-    for y, l in w:
+def median(pairs):
+    pairs = sorted(pairs)
+    half, run = sum(l for _, l in pairs) / 2, 0
+    for y, l in pairs:
         run += l
         if run >= half:
-            return round(max(2.5, y - min(ys)), 1)
-    return 3.0
+            return y
+    return 0.0
+
+
+def eaves(m, ys):
+    """Typical height of the eaves above the lowest ground: from the walls, or from the roof where a
+    house in a row has few tall walls of its own."""
+    walls = median((min(q[4], q[5]), math.dist(q[:2], q[2:4])) for q in m["walls"])
+    low = [(min(a * x + b * z + c for x, z in p.exterior.coords), p.area) for p, (a, b, c) in m["roofs"]]
+    roof = median((y, area * max(y - min(ys), 0.5)) for y, area in low)  # the house, not its garage deck
+    return round(max(2.5, (roof if roof > walls + 3 else walls) - min(ys)), 1)
 
 
 def roof_kind(m):
@@ -413,16 +466,21 @@ def main():
         raw = sum(pool.map(parse_dxf, sorted(glob.glob(cache + "bld/*.dxf"), key=os.path.getsize, reverse=True), chunksize=1), [])
         solids = [s for s in pool.map(solid, raw, chunksize=60) if s]
     tree = STRtree([s["foot"] for s in solids])
+    # The map has a few houses twice, on the same outline: keep the first.
+    seen = {}
+    for b in keep:
+        seen.setdefault(tuple(sorted(map(tuple, b["ring"]))), b)
+    keep[:] = [b for b in keep if seen[tuple(sorted(map(tuple, b["ring"])))] is b]
     owners = [[] for _ in solids]
     for k, b in enumerate(keep):
         ring = Polygon(b["ring"]).buffer(0)
         for i in tree.query(ring):
             if solids[i]["foot"].intersection(ring).area > 0.3 * min(solids[i]["area"], ring.area):
                 owners[i].append(k)
-    used, n_m = set(), 0
+    used, n_m, shares = set(), 0, {}
     for b in keep:
         b.pop("m", None)
-        m, hits = measured(b, keep, solids, tree, owners)
+        m, hits = measured(b, keep, solids, tree, owners, shares)
         used.update(hits)
         gs = sorted(ground(x, z) for x, z in b["ring"])
         # Where the survey has only a cellar or garage deck, raise the house from its footprint instead.
