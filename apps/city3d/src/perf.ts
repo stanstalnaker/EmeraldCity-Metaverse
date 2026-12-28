@@ -16,8 +16,9 @@ export interface QualitySettings {
   cascades: number;
   ssao: boolean;
   msaa: number;
-  /** Render at 1/scale resolution (1 = native). */
-  hardwareScaling: number;
+  /** Pixels drawn per CSS pixel: the most this device should need, and the least to fall back to. */
+  pixels: number;
+  minPixels: number;
 }
 
 export function chooseQuality(param: string | null): QualitySettings {
@@ -35,8 +36,42 @@ export function chooseQuality(param: string | null): QualitySettings {
     cascades: q === "high" ? 4 : 2,
     ssao: q === "high",
     msaa: q === "high" ? 4 : q === "medium" ? 2 : 1,
-    // Phones with 3x screens don't need 3x pixels for a 3D scene.
-    hardwareScaling: q === "low" ? Math.max(1, dpr / 1.5) : q === "medium" ? Math.max(1, dpr / 2) : 1,
+    // Phones with 3x screens don't need 3x pixels for a 3D scene, but do need more than 1x.
+    pixels: Math.min(dpr, touch && small ? 2 : 1.5),
+    minPixels: Math.min(dpr, 1),
+  };
+}
+
+/** The next sharpness, given the frame rate: softer when it struggles, sharper again with room to spare. */
+export function nextPixels(now: number, fps: number, q: Pick<QualitySettings, "pixels" | "minPixels">): number {
+  if (fps < 27) return Math.max(q.minPixels, +(now * 0.8).toFixed(2));
+  if (fps > 52) return Math.min(q.pixels, +(now * 1.12).toFixed(2));
+  return now;
+}
+
+/**
+ * Draw at `q.pixels` per CSS pixel and keep it smooth: every few seconds, step the sharpness to suit
+ * the frame rate. Babylon's hardware scaling is CSS pixels per drawn pixel, so it is the inverse.
+ */
+export function keepSharp(engine: AbstractEngine, q: QualitySettings) {
+  let pixels = q.pixels;
+  let ups = 0;
+  const set = () => engine.setHardwareScalingLevel(1 / pixels);
+  set();
+  return {
+    /** Start adapting (once the world has loaded; loading stutters say nothing about the device). */
+    start() {
+      setInterval(() => {
+        const fps = engine.getFps();
+        if (document.hidden || !Number.isFinite(fps) || fps <= 0) return;
+        const next = nextPixels(pixels, fps, q);
+        if (next === pixels) return;
+        // Don't bounce: after settling lower, only try sharper again a few times.
+        if (next > pixels && ++ups > 4) return;
+        pixels = next;
+        set();
+      }, 4000);
+    },
   };
 }
 

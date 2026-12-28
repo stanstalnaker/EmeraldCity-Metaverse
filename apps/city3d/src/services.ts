@@ -5,6 +5,11 @@
  * member's session. Without a gate (local development) a clearly marked sample stands in.
  */
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
+/** How many people are here: on the dock, and on the phone's bar. */
+const setCount = (n: number) => {
+  $("people-count").textContent = $("tab-people-count").textContent = String(n);
+  $("tab-people-count").dataset.n = String(n);
+};
 const esc = (t: string) => t.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 /** Ven amounts: two decimals (brand guide, section 04); the Ven lion sits before them. */
 const fmtVen = (n: number) => n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -393,7 +398,7 @@ export function setupServices(o: {
         ? friends.map((f) => personRow(f.id, f.name, "human", hereIds.has(f.id) ? "Here now" : "", hereIds.has(f.id), f.picture)).join("")
         : `<p class="muted">No friends to show yet.</p>`;
     }
-    $("people-count").textContent = String(here.length);
+    setCount(here.length);
     $("people-list").innerHTML = rows;
   }
 
@@ -483,7 +488,7 @@ export function setupServices(o: {
   // Keep "here now" fresh while the panel is open.
   setInterval(() => open.has("people") && tab === "here" && !pressing && renderPeople(), 2000);
   // The count on the People button stays right with the panel closed too.
-  setInterval(() => ($("people-count").textContent = String(o.here().length)), 2000);
+  setInterval(() => setCount(o.here().length), 2000);
   return {
     refreshMe: loadMe,
     /** Open the wallet's send form for someone (from their avatar card). */
