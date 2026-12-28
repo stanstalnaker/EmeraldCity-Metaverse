@@ -8,7 +8,7 @@ import {
   type Position,
   type ServerMessage,
 } from "@emerald-city/core";
-import type { IdentityResolver } from "./identity";
+import { NO_OWNER, type IdentityResolver } from "./identity";
 import type { MediaIssuer } from "./media";
 
 interface Member {
@@ -101,7 +101,7 @@ export function startPresenceServer(opts: PresenceServerOptions): WebSocketServe
       if (!token) throw new Error("missing token");
       actor = await opts.resolveIdentity(token);
     } catch (err) {
-      send(socket, { t: "error", code: "unauthorized", message: "invalid or missing token" });
+      send(socket, { t: "error", code: "unauthorized", message: err instanceof Error && err.message === NO_OWNER ? NO_OWNER : "invalid or missing token" });
       socket.close(4401, "unauthorized");
       return;
     }

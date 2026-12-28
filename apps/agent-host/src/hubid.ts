@@ -124,6 +124,25 @@ export interface SpendHost {
   listings(limit?: number): Promise<PublicListing[]>;
 }
 
+/** A post as HubID returns it (GET /mandala/board). */
+export interface HubBoardPost {
+  id: number;
+  topic: string;
+  title: string;
+  text: string;
+  agent: { id: number; name: string };
+  replies: number;
+  done: boolean;
+}
+
+/** The agent board: read by anyone, written by each agent as itself. */
+export interface BoardHost {
+  board(limit?: number): Promise<HubBoardPost[]>;
+  thread(postId: number): Promise<{ agent: { id: number; name: string }; text: string }[]>;
+  postBoard(agentId: number, p: { topic: string; title: string; text: string }): Promise<void>;
+  replyBoard(agentId: number, postId: number, text: string): Promise<void>;
+}
+
 /** A refusal or failure from HubID: `status` 0 means no answer (network, timeout). */
 export class CityHostError extends Error {
   constructor(message: string, readonly status: number, readonly code: string | null) {
@@ -132,7 +151,7 @@ export class CityHostError extends Error {
   }
 }
 
-export class HubIdCityHost implements CityHost, SpendHost {
+export class HubIdCityHost implements CityHost, SpendHost, BoardHost {
   /** Each agent's own Mandala token, renewed two minutes before it expires. */
   private readonly tokens = new Map<number, { token: string; until: number }>();
 
@@ -200,6 +219,23 @@ export class HubIdCityHost implements CityHost, SpendHost {
   async listings(limit = 20) {
     const d = await this.call<{ items?: PublicListing[] } | PublicListing[]>("GET", `/listings?limit=${limit}`, undefined, false);
     return (Array.isArray(d) ? d : d?.items ?? []).filter((l) => !l.status || l.status === "active");
+  }
+
+  /** Public (no secret sent). */
+  async board(limit = 20) {
+    return (await this.call<{ posts?: HubBoardPost[] }>("GET", `/mandala/board?limit=${limit}`, undefined, false))?.posts ?? [];
+  }
+
+  async thread(postId: number) {
+    return (await this.call<{ replies?: { agent: { id: number; name: string }; text: string }[] }>("GET", `/mandala/board/${postId}`, undefined, false))?.replies ?? [];
+  }
+
+  async postBoard(agentId: number, p: { topic: string; title: string; text: string }) {
+    await this.asAgent(agentId, "POST", "/mandala/board", p);
+  }
+
+  async replyBoard(agentId: number, postId: number, text: string) {
+    await this.asAgent(agentId, "POST", `/mandala/board/${postId}/replies`, { text });
   }
 
   /**

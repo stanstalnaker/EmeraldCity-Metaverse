@@ -30,6 +30,16 @@ describe("presence verifying tokens with HubID itself", () => {
     expect(await resolve(await token(11))).toMatchObject({ kind: "human", hubId: 11, displayName: "Tess Tester" });
     expect(await resolve(await token(21))).toMatchObject({ kind: "agent", hubId: 21, ownerHubId: 11 });
   });
+  it("never lets an agent in as a person: one that signed itself up is an agent once claimed, and refused before", async () => {
+    profiles[41] = { id: 41, name: "Rover", registration_type: "mandala-agent", profile: { profile_type: "", parent_user_id: 11 } };
+    expect(await resolve(await token(41))).toMatchObject({ kind: "agent", hubId: 41, ownerHubId: 11 });
+    profiles[43] = { id: 43, name: "Kit", oai_hash: "oai1_x", custodian_hubid: 11, profile: { profile_type: "" } };
+    expect(await resolve(await token(43))).toMatchObject({ kind: "agent", hubId: 43, ownerHubId: 11 });
+    for (const orphan of [{ id: 42, name: "Stray", registration_type: "mandala-agent", profile: null }, { id: 42, name: "Stray", profile: { profile_type: "bot", parent_user_id: null } }]) {
+      profiles[42] = orphan;
+      await expect(resolve(await token(42))).rejects.toThrow(/no owner yet/);
+    }
+  });
   it("refuses tokens HubID didn't issue, expired ones, and junk", async () => {
     await expect(resolve(await token(11, { issue: false }))).rejects.toThrow();
     await expect(resolve(await token(11, { exp: Math.floor(Date.now() / 1000) - 60 }))).rejects.toThrow(/expired/);
