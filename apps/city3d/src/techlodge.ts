@@ -9,7 +9,7 @@
  */
 import { Color3, Mesh, PBRMaterial, StandardMaterial, Texture, TransformNode, VertexData, type Scene } from "@babylonjs/core";
 
-export type LodgeMaterial = "timber" | "panel" | "carpet" | "dark" | "bench" | "warm" | "red" | "white" | "clear" | "signs";
+export type LodgeMaterial = "timber" | "pine" | "panel" | "carpet" | "dark" | "bench" | "warm" | "red" | "white" | "clear" | "signs";
 export interface LodgePart {
   positions: number[];
   normals: number[];
@@ -40,7 +40,24 @@ const SIGN = {
   mark: [558, 188, 312, 224],
   sunA: [900, 190, 120, 120],
   sunB: [900, 320, 120, 120],
+  mastercard: [406, 0, 292, 180],
+  pearson: [0, 194, 248, 56],
+  aon: [254, 194, 148, 56],
 } as const;
+/**
+ * The four offices, west to east: whose, the middle of the room and of its door, and the timber wall
+ * with its pictures. The plan numbers the rooms but doesn't name them: change `who` to swap them.
+ */
+export const LODGE_OFFICES: { who: "mastercard" | "pearson" | "aon"; mid: number; door: number; art: number }[] = [
+  { who: "mastercard", mid: -4.97, door: -4, art: -3.3 },
+  { who: "mastercard", mid: -1.65, door: -0.8, art: -3.3 },
+  { who: "pearson", mid: 1.65, door: 2.6, art: 0 },
+  { who: "aon", mid: 4.97, door: 5.8, art: 3.3 },
+];
+/** Doorways are 0.9 m on the plan; 1.1 here, since a visitor is 0.9 m wide. */
+const LODGE_DOOR = 1.1;
+/** The middle of the office tables, north to south. */
+const OFFICE_TABLE = -5.75;
 
 /** Heights of the walking line from the porch down to the street, for tests and for the builder. */
 export interface LodgeStep {
@@ -141,7 +158,7 @@ export function lodgeGeometry(ground: (x: number, z: number) => number) {
     }
   }
   // The wall towards the wing: solid timber below, panels above.
-  box("timber", "solid", HALL.w, HALL.e, 0, 2.95, HALL.n - 0.12, HALL.n);
+  box("pine", "solid", HALL.w, HALL.e, 0, 2.95, HALL.n - 0.12, HALL.n);
   box("panel", "solid", HALL.w, HALL.e, 2.95, 3.68, HALL.n - 0.06, HALL.n - 0.01);
   box("timber", "open", HALL.w, HALL.e, 3.68, 3.78, HALL.n - 0.16, HALL.n);
   box("timber", "solid", -8.25, HALL.e + 0.12, 3.78, 4.13, HALL.s - 0.14, HALL.n + 0.14);
@@ -226,38 +243,65 @@ export function lodgeGeometry(ground: (x: number, z: number) => number) {
   sign("welcome", HALL.w - 0.18, 2.5, 0.2, [-1, 0], 0.42);
   box("white", "open", HALL.w - 0.17, HALL.w - 0.14, 2.27, 2.73, -1.2, 1.6);
 
-  // ---- Inside: a lounge under the TL mark, and the glass-chaired meeting room behind a timber wall.
-  box("timber", "solid", 1.9, 2.02, 0, 2.95, -8, -2.6);
-  box("timber", "solid", 3.6, HALL.e - 0.2, 0, 2.95, -2.72, -2.6);
-  sign("mark", 4.9, 1.6, HALL.n - 0.15, [0, -1], 1.7);
-  sign("name", 0.4, 2.1, HALL.n - 0.15, [0, -1], 0.5);
-  sign("stack", -3.2, 1.6, HALL.n - 0.15, [0, -1], 1.3);
-  sign("sunA", 2.05, 1.6, -6.4, [1, 0], 0.8);
-  sign("sunB", 2.05, 1.6, -4.4, [1, 0], 0.8);
-  sign("sunB", 1.87, 1.6, -5.4, [-1, 0], 1.1);
-  for (const x of [-4.6, -1.4, 4.3]) box("white", "open", x - 0.06, x + 0.06, 3.7, 3.76, -7, 1.2);
+  // ---- Inside, from the floor plan: four offices side by side along the south wall, the open space north of them.
+  const OFFICE = { s: HALL.s + 0.05, n: -3.05, wall: -2.85, top: 3.74, doorTop: 2.1, half: 0.08 };
   const table = (x: number, z: number, lx: number, lz: number, h: number) => {
-    box("timber", "solid", x - lx / 2, x + lx / 2, h - 0.05, h, z - lz / 2, z + lz / 2);
-    for (const sx of [-1, 1]) for (const sz of [-1, 1]) box("timber", "open", x + sx * (lx / 2 - 0.06) - 0.035, x + sx * (lx / 2 - 0.06) + 0.035, 0, h - 0.05, z + sz * (lz / 2 - 0.06) - 0.035, z + sz * (lz / 2 - 0.06) + 0.035);
+    box("pine", "solid", x - lx / 2, x + lx / 2, h - 0.05, h, z - lz / 2, z + lz / 2);
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) box("pine", "open", x + sx * (lx / 2 - 0.06) - 0.035, x + sx * (lx / 2 - 0.06) + 0.035, 0, h - 0.05, z + sz * (lz / 2 - 0.06) - 0.035, z + sz * (lz / 2 - 0.06) + 0.035);
   };
-  const seat = (x: number, z: number, s: number) => {
-    box("clear", "open", x - 0.22, x + 0.22, 0.42, 0.46, z - 0.22, z + 0.22);
-    box("clear", "open", x + s * 0.2 - 0.02, x + s * 0.2 + 0.02, 0.46, 0.92, z - 0.2, z + 0.2);
-    for (const a of [-1, 1]) for (const b of [-1, 1]) box("clear", "open", x + a * 0.19 - 0.015, x + a * 0.19 + 0.015, 0, 0.42, z + b * 0.19 - 0.015, z + b * 0.19 + 0.015);
+  /** A clear chair whose back is on its (dx, dz) side. */
+  const seat = (x: number, z: number, dx: number, dz: number) => {
+    const at = (a0: number, a1: number, b0: number, b1: number, y0: number, y1: number) => {
+      // a: from the table outwards; b: along the table.
+      const xs = [x + dx * a0 + dz * b0, x + dx * a1 + dz * b1].sort((p, q) => p - q), zs = [z + dz * a0 + dx * b0, z + dz * a1 + dx * b1].sort((p, q) => p - q);
+      box("clear", "open", xs[0]!, xs[1]!, y0, y1, zs[0]!, zs[1]!);
+    };
+    at(-0.22, 0.22, -0.22, 0.22, 0.42, 0.46);
+    at(0.18, 0.22, -0.2, 0.2, 0.46, 0.92);
+    for (const b of [-0.2, 0.17]) at(-0.2, 0.2, b, b + 0.03, 0, 0.42);
   };
-  table(4.4, -5.4, 0.95, 2.8, 0.75);
-  for (const z of [-6.4, -5.4, -4.4]) for (const s of [-1, 1]) seat(4.4 + s * 0.8, z, s);
-  // The lounge: benches in the lodge's colours round low tables, and a bar along the south panels.
-  for (const x of [-4.4, -1]) {
-    table(x, -1.4, 0.7, 1.4, 0.4);
+  for (const x of [-3.3, 0, 3.3]) box("pine", "solid", x - OFFICE.half, x + OFFICE.half, 0, OFFICE.top, OFFICE.s, OFFICE.n);
+  let from = HALL.w + 0.05;
+  for (const { who, mid, door, art } of LODGE_OFFICES) {
+    const [d0, d1] = [door - LODGE_DOOR / 2, door + LODGE_DOOR / 2];
+    box("pine", "solid", from, d0, 0, OFFICE.top, OFFICE.n, OFFICE.wall);
+    box("pine", "solid", d0, d1, OFFICE.doorTop, OFFICE.top, OFFICE.n, OFFICE.wall);
+    from = d1;
+    // The door, open against the office's east side.
+    box("pine", "solid", d1, d1 + 0.05, 0.02, OFFICE.doorTop - 0.02, OFFICE.n - 0.95, OFFICE.n);
+    // The partner's screen beside the door.
+    const x = door - 1.62;
+    box("dark", "open", x - 0.8, x + 0.8, 1.15, 2.09, OFFICE.wall, OFFICE.wall + 0.05);
+    box("white", "open", x - 0.76, x + 0.76, 1.19, 2.05, OFFICE.wall + 0.03, OFFICE.wall + 0.06);
+    sign(who, x, 1.62, OFFICE.wall + 0.07, [0, 1], who === "mastercard" ? 0.62 : 0.3);
+    table(mid, OFFICE_TABLE, 1, 2.4, 0.75);
     for (const s of [-1, 1]) {
-      box("bench", "solid", x + s * 1.05 - 0.3, x + s * 1.05 + 0.3, 0.08, 0.42, -2.3, -0.5);
-      box("bench", "open", x + s * 1.32 - 0.06, x + s * 1.32 + 0.06, 0.42, 0.8, -2.3, -0.5);
+      for (const z of [-0.9, -0.3, 0.3, 0.9]) seat(mid + s * 0.6, OFFICE_TABLE + z, s, 0);
+      seat(mid, OFFICE_TABLE + s * 1.3, 0, s);
+    }
+    box("white", "open", mid - 0.06, mid + 0.06, 3.68, 3.74, -7.3, -3.6);
+    // Pictures on a timber wall of the office: the lodge's suns for Mastercard, the partner's name for the others.
+    const face: [number, number] = [Math.sign(mid - art), 0], at = art + face[0] * (OFFICE.half + 0.03);
+    if (who === "mastercard") sign("sunA", at, 1.65, -6.4, face, 0.8), sign("sunB", at, 1.65, -5.1, face, 0.8);
+    else sign(who, at, 1.65, OFFICE_TABLE, face, 0.42);
+  }
+  box("pine", "solid", from, HALL.e - 0.05, 0, OFFICE.top, OFFICE.n, OFFICE.wall);
+
+  // The open space: benches in the lodge's colours round low tables, and the bar under the TL mark.
+  sign("mark", 4.5, 2.15, HALL.n - 0.15, [0, -1], 1.4);
+  sign("name", 0.6, 2.1, HALL.n - 0.15, [0, -1], 0.5);
+  sign("stack", -3, 1.7, HALL.n - 0.15, [0, -1], 1.3);
+  for (const z of [-1.7, 0.7]) box("white", "open", -5.8, 5.8, 3.7, 3.76, z - 0.06, z + 0.06);
+  for (const x of [-3, 0.6]) {
+    table(x, 0, 0.7, 1.4, 0.4);
+    for (const s of [-1, 1]) {
+      box("bench", "solid", x + s * 1.05 - 0.3, x + s * 1.05 + 0.3, 0.08, 0.42, -0.9, 0.9);
+      box("bench", "open", x + s * 1.32 - 0.06, x + s * 1.32 + 0.06, 0.42, 0.8, -0.9, 0.9);
     }
   }
-  box("timber", "solid", -4.6, -0.4, 0, 1.05, -6.6, -6);
-  box("dark", "open", -4.65, -0.35, 1.05, 1.1, -6.65, -5.95);
-  box("warm", "open", -4.6, -0.4, 0.96, 1, -5.99, -5.97);
+  box("pine", "solid", 3, 6, 0, 1.05, 0.75, 1.3);
+  box("dark", "open", 2.95, 6.05, 1.05, 1.1, 0.7, 1.35);
+  box("warm", "open", 3, 6, 0.96, 1, 0.72, 0.74);
   return { parts, steps };
 }
 
@@ -286,7 +330,20 @@ export function buildTechlodge(scene: Scene, id: string, root: TransformNode, ti
       m.albedoTexture = timberBoards;
       return m;
     },
-    panel: () => pbr("panel", [0.86, 0.9, 0.93], 0.35, 0.68),
+    // Indoors: the same boards, warmer, and never as dark as unlit wood would be.
+    pine: () => {
+      const m = pbr("pine", [1, 0.84, 0.62], 0.7);
+      m.albedoTexture = timberBoards;
+      m.emissiveTexture = timberBoards;
+      m.emissiveColor = new Color3(0.2, 0.13, 0.07);
+      return m;
+    },
+    // Milky, like the real ones: they hold some of the light that falls on them.
+    panel: () => {
+      const m = pbr("panel", [0.9, 0.92, 0.93], 0.5, 0.78);
+      m.emissiveColor = new Color3(0.16, 0.17, 0.18);
+      return m;
+    },
     carpet: () => pbr("carpet", [0.09, 0.1, 0.11], 0.95),
     dark: () => pbr("dark", [0.07, 0.07, 0.08], 0.7),
     bench: () => pbr("bench", [0.62, 0.07, 0.03], 0.8),

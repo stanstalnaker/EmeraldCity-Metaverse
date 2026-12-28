@@ -13,8 +13,8 @@ const along = (path: XZ[]) => path.slice(1).flatMap((b, i) => {
 const hits = (path: XZ[]) => along(path).filter(([x, z]) => TECHLODGE_PLAN.blocked.some(([x0, x1, z0, z1]) => x > x0 - 0.35 && x < x1 + 0.35 && z > z0 - 0.35 && z < z1 + 0.35));
 
 describe("finding the way inside the Techlodge", () => {
-  it("goes round the furniture between any two rooms", () => {
-    const spots: XZ[] = [[-6, 0.2], [1.2, 1.2], [-2.5, -4], [1.2, -7], [3, -6.8], [6, 0], [-7.8, -6]];
+  it("goes round the walls and furniture between any two rooms", () => {
+    const spots: XZ[] = [[-6, 0.2], [1.2, 1.4], [6, 0], [-7.8, -6], [-4, -3.7], [-0.8, -3.7], [2.6, -3.7], [5.8, -3.7]];
     for (const a of spots) for (const b of spots) {
       const path = lodge.route(a, b);
       expect(hits(path), `${a} to ${b}`).toEqual([]);
@@ -23,7 +23,7 @@ describe("finding the way inside the Techlodge", () => {
   });
 
   it("stands beside a bench, not in it, when that's where someone is", () => {
-    const end = lodge.route([-6, 0.2], [-3.35, -1.4]).at(-1)!;
+    const end = lodge.route([-6, 0.2], [-1.95, 0]).at(-1)!;
     expect(hits([end, end])).toEqual([]);
     expect(shortOf([[0, 0], [10, 0], [10, 1]], 2)).toEqual([9, 0]);
   });

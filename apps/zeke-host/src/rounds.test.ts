@@ -98,8 +98,8 @@ describe("Zeke's rounds", () => {
     };
     to(-6, 0.2);
     agent.moves.length = 0;
-    // From the door to the far side of the lounge, then past the bar, then into the meeting room.
-    for (const [x, z] of [[1.1, -1.4], [-2.5, -4], [3, -7]] as const) expect(to(x, z)).toBeLessThanOrEqual(5);
+    // From the door to the far side of the lounge, then into each of the four offices.
+    for (const [x, z] of [[2.4, 0.2], [-4.97, -3.6], [-1.65, -3.6], [1.65, -3.6], [4.97, -3.6]] as const) expect(to(x, z)).toBeLessThanOrEqual(3);
     expect(agent.moves.length).toBeGreaterThan(10);
     for (const m of agent.moves) {
       const x = m.pos.local!.x - X, z = m.pos.local!.z - Z;

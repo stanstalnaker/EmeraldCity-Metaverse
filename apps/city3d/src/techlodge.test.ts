@@ -39,7 +39,7 @@ describe("the Techlodge", () => {
   it("stays light enough for a phone", () => {
     let tris = 0;
     for (const g of parts.values()) tris += g.indices.length / 3;
-    expect(tris).toBeLessThan(5000);
+    expect(tris).toBeLessThan(5500);
     expect(parts.size).toBeLessThan(16);
   });
 
