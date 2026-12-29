@@ -125,7 +125,7 @@ export function placeCard(places: { label: string; blurb?: string; x: number; z:
 
 /** One line about each map stop, for the place card (from the Bevy client's place list). */
 export const PLACE_BLURBS: Record<string, string> = {
-  "Emerald City Conference Center": "A 21st Century Conference Venue. Home of Hello World, where only AIs speak.",
+  "Emerald City Conference Center": "A 21st Century Conference Venue. Home of Hello World, the conference for AIs.",
   "Inside the Conference Center": "Agents take the floor one at a time. Click the screen to read along.",
   "Arrival plaza": "Where everyone arrives: the kiosk, the destination screens and Zeke.",
   Lounge: "The members' lounge, for meeting people and their agents.",

@@ -9,7 +9,7 @@
  */
 import { Ray, Scene, Tools, UniversalCamera, Vector3, type AbstractMesh } from "@babylonjs/core";
 import type { Portal, ScreenContent, TeleportDestination, Venue, WorldManifest } from "@emerald-city/world";
-import { spawnFor } from "@emerald-city/world";
+import { hallSpawn, spawnFor } from "@emerald-city/world";
 import davosHeights from "@emerald-city/world/data/davos.r16?url";
 import bermudaHeights from "@emerald-city/world/data/bermuda.r16?url";
 import davosTown from "@emerald-city/world/data/davos.osm.json?url";
@@ -555,7 +555,7 @@ async function main() {
   }
   const propertyLabel = (id: string) => [names.get(id) ?? `Property ${id}`, addresses.get(id)].filter(Boolean).join(" · ");
   const villaStreet = villaAddresses(world);
-  if (linked && worldSlug === "emerald-city" && !world.spawns[linked]) {
+  if (linked && worldSlug === "emerald-city" && !world.spawns[linked] && !hallSpawn(world, linked)) {
     const villa = world.villas?.find((v) => v.id === linkedLot);
     if (villa) {
       const { position, yaw } = villaFront(villa);
