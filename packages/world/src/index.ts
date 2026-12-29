@@ -259,6 +259,8 @@ export interface WorldManifest {
   /** Glass villas built in code (Emerald City's deluxe lots), replacing the 2017 type-4 houses. */
   villas?: { id: string; position: [number, number, number]; rotationY: number; pool: [number, number] }[];
   halls?: Hall[];
+  /** Where the agent board's screen stands, its picture facing local +z (apps/city3d/src/agent-board.ts). */
+  agentBoard?: { position: [number, number, number]; rotationY: number };
   landmarks?: Landmark[];
   /** Hub Culture pavilions (hubicon.co) standing in this world, by the address they're next to. */
   pavilions?: Pavilion[];

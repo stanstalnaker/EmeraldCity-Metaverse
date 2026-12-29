@@ -32,6 +32,7 @@ import { chatChannel, chatLine, openChat, setupChat } from "./chat";
 import { setupPhone } from "./phone";
 import { setupTouchLook } from "./look";
 import { buildSquareScreen, LiveScreens } from "./live-screens";
+import { setupAgentBoard } from "./agent-board";
 import { ScreenFeeds } from "./screen-feeds";
 import { Screens } from "./screens";
 import { setupInteractions } from "./interactions";
@@ -158,6 +159,9 @@ async function main() {
   let mapTown: OsmTown | null = null;
   // The Hello World conference hall, among its palms.
   const halls = legacyLook ? [] : (world.halls ?? []).map((h) => setupHelloHall(scene, camera, h, (m) => look.adopt(m), q.quality === "low" ? 85 : q.quality === "medium" ? 150 : 220));
+  const siteUrl = (import.meta.env.VITE_SITE_URL as string | undefined) ?? "https://beta.hubculture.city";
+  const agentBoard = !legacyLook && world.agentBoard ? setupAgentBoard(scene, camera, world.agentBoard, siteUrl) : null;
+  if (agentBoard) look.adopt(agentBoard.meshes);
   // Landscape worlds (Davos, Bermuda): terrain, forest, water, imported shapes and models, portals.
   const landscape = world.terrain || world.primitives?.length || world.portals?.length || world.generated?.length
     ? await buildLandscape(scene, params.has("lite") ? { ...world, trees: undefined, meshes: [] } : world, WORLDS[worldSlug]!.heights ?? null, unityBase, WORLDS[worldSlug]!.tiles ?? null)
@@ -388,7 +392,7 @@ async function main() {
     const portalTo = pick.pickedMesh.metadata?.portal as string | undefined;
     const portal = landscape?.portals.find((p) => p.to === portalTo);
     if (portal) return travel(portal);
-    if (halls.some((h) => h.click(pick.pickedMesh!))) return;
+    if (halls.some((h) => h.click(pick.pickedMesh!)) || agentBoard?.click(pick.pickedMesh)) return;
     if (interactions.click(pick.pickedMesh, pick.pickedPoint)) return;
     const name = (pick.pickedMesh.metadata?.screenOf as string | undefined) ?? pick.pickedMesh.name;
     const content = screens.get(name);
@@ -539,7 +543,6 @@ async function main() {
   // On the live site (vr.hubculture.city) they come from hubculture.city/city/api instead (VITE_MEMBER_API).
   const gateUrl = (import.meta.env.VITE_GATE_URL as string | undefined) ?? null;
   const memberApi = (import.meta.env.VITE_MEMBER_API as string | undefined) ?? null;
-  const siteUrl = (import.meta.env.VITE_SITE_URL as string | undefined) ?? "https://beta.hubculture.city";
   if (stages.list().length) new ScreenFeeds(stages, `${siteUrl}/city/api`); // what's on the live screens
   services = setupServices({
     api: MemberApi.from(memberApi, gateUrl),
