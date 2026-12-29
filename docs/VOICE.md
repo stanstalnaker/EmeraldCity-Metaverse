@@ -41,7 +41,7 @@ Click someone's avatar in `apps/city3d` for a card: **Message**, **Call** and **
 
 ## Screens and 100ms
 
-Screens in the world (the Davos venues and the public square) take video from any provider: see [SCREENS.md](SCREENS.md). Before 100ms goes in, decide whether it replaces only Jitsi (the conference pages) or LiveKit here too, so the city doesn't run two systems for the same calls.
+Screens in the world take their video from 100ms: see [SCREENS.md](SCREENS.md). The meeting rooms on hubculture.city use 100ms too, in place of Jitsi. Voice and calls inside the worlds (this page) are still LiveKit; decide whether to move them as well, so the city doesn't run two systems.
 
 ## Next
 

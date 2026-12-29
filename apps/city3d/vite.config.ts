@@ -17,6 +17,8 @@ const TYPES: Record<string, string> = {
 };
 
 export default defineConfig({
+  // The Hello World conference (hello-world.ai), for its hall. Built sites use VITE_HELLO_URL.
+  server: { proxy: { "/hello/": { target: process.env.HELLO_URL ?? "http://127.0.0.1:8140", rewrite: (p) => p.replace(/^\/hello/, "") } } },
   plugins: [
     {
       name: "legacy-assets",

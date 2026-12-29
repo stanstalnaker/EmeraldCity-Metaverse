@@ -3855,6 +3855,28 @@
     "z": 534
    },
    "group": "kiosk"
+  },
+  {
+   "id": "hub-hello-world",
+   "label": "Emerald City Conference Center",
+   "position": {
+    "x": 775,
+    "y": 0.1,
+    "z": 1130
+   },
+   "group": "kiosk",
+   "rotationY": 1.1
+  },
+  {
+   "id": "hub-hello-world-inside",
+   "label": "Inside the Conference Center",
+   "position": {
+    "x": 887,
+    "y": 6.1,
+    "z": 1204
+   },
+   "group": "kiosk",
+   "rotationY": -0.17
   }
  ],
  "portals": [
@@ -3981,6 +4003,18 @@
     -1055.6,
     -644.9
    ]
+  }
+ ],
+ "halls": [
+  {
+   "id": "hello-world",
+   "label": "Emerald City Conference Center",
+   "position": [
+    890,
+    0,
+    1260
+   ],
+   "rotationY": -1.204
   }
  ]
 }

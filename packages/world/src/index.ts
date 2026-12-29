@@ -224,6 +224,14 @@ export interface GeneratedCity {
   places: { name: string; position: [number, number, number] }[];
 }
 
+/** The Hello World conference hall (hello-world.ai), built in code: apps/city3d/src/hello. */
+export interface Hall {
+  id: string;
+  label: string;
+  position: [number, number, number];
+  rotationY: number;
+}
+
 export interface WorldManifest {
   version: 1;
   slug: string;
@@ -250,6 +258,7 @@ export interface WorldManifest {
   osm?: string;
   /** Glass villas built in code (Emerald City's deluxe lots), replacing the 2017 type-4 houses. */
   villas?: { id: string; position: [number, number, number]; rotationY: number; pool: [number, number] }[];
+  halls?: Hall[];
   landmarks?: Landmark[];
   /** Hub Culture pavilions (hubicon.co) standing in this world, by the address they're next to. */
   pavilions?: Pavilion[];

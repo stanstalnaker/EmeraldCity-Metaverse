@@ -37,6 +37,7 @@ export { NoiseProceduralTexture } from "@babylonjs/core/Materials/Textures/Proce
 export { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
 export { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
 export { VideoTexture } from "@babylonjs/core/Materials/Textures/videoTexture.js";
+export { Curve3 } from "@babylonjs/core/Maths/math.path.js";
 export { Color3, Color4 } from "@babylonjs/core/Maths/math.color.js";
 export { Scalar } from "@babylonjs/core/Maths/math.scalar.js";
 export { Matrix, Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector.js";

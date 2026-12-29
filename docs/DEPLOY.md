@@ -116,6 +116,7 @@ Environment:
   HubID still checks funds and email confirmation. The answer is `{ok, message, txn_id}`; `txn_id` is the HubID transaction (null until HubID's `POST /transactions` includes `transaction_id`), which the 3D city hands to agent-host when a member buys from an agent.
 - **If sign-in fails:** the gate's log says why. "HubID refused a sign-in (401 …)" means a wrong password, or an account that doesn't exist on that HubID. "HubID sign-in failed" means HubID was unreachable or the keys are wrong. "has no beta level" lists the member's levels.
 - **3D city build:** `VITE_GATE_URL=https://beta.hubculture.city`, and `VITE_AGENT_API=<agent-host's API URL>` to show agents' quotes on their cards (buying from agents; unset, no quotes show).
+- **Emerald City Conference Center:** the 3D city reads the conference's public API at `https://hello-world.ai`; set `VITE_HELLO_URL` at build time to use another address. If it can't be reached, the hall still stands and shows the conference's dates.
 - **Land app:** `CITY3D_ORIGIN=https://city.beta.hubculture.city`, so the screens' requests carry the session cookie.
 
 Check:
