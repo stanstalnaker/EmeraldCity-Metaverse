@@ -69,7 +69,7 @@ export interface RoundsOptions {
   worlds: WorldInfo[];
   /** Walking pace in m/s. */
   speed?: number;
-  /** Seconds Zeke stays with someone who spoke to him. */
+  /** Seconds Zeke stays with someone, at least. While they are still about, he stays on (see STILL_HERE_S). */
   attendS?: number;
   announceEveryMs?: number;
   now?: () => number;
@@ -85,14 +85,21 @@ interface WorldState {
   trip: Journey | null;
   lift: number;
   /** Where the current trip ends: a stop, or a person (with how he was asked to travel to them). */
-  goal: { stop?: Stop; person?: number; mode?: TravelRequest; /** Asked for: nobody else passing by pulls him away. */ requested?: boolean; /** When he set out after them. */ since?: number } | null;
+  goal: { stop?: Stop; person?: number; mode?: TravelRequest; /** Asked for: nobody else passing by pulls him away. */ requested?: boolean; /** When he set out after them. */ since?: number; /** When they last spoke to him. */ spokeAt?: number } | null;
   replannedAt: number;
   waitUntil: number;
   announced: Map<string, number>;
   lastSent: number;
 }
 
+/** Someone who moved or spoke within this long is still there, so Zeke doesn't walk off on them (s). */
+const STILL_HERE_S = 5 * 60;
+/** Someone who spoke to him within this long is in a conversation: a mere arrival doesn't end it (s). */
+const TALKING_S = 3 * 60;
+
 export class ZekeRounds {
+  /** When each person last moved or spoke, by room and HubID. */
+  private readonly active = new Map<string, number>();
   private readonly states = new Map<string, WorldState>();
   /** Last known positions of people, per room. */
   private readonly where = new Map<string, Map<number, XZ>>();
@@ -203,11 +210,24 @@ export class ZekeRounds {
   /** Someone moved: remember where, so Zeke can walk over when they speak to him. */
   saw(room: string, hubId: number, pos: Position) {
     if (!pos.local) return;
+    this.active.set(`${room}|${hubId}`, this.now());
     (this.where.get(room) ?? this.where.set(room, new Map()).get(room)!).set(hubId, [pos.local.x, pos.local.z]);
   }
 
   left(room: string, hubId: number) {
     this.where.get(room)?.delete(hubId);
+    this.active.delete(`${room}|${hubId}`);
+  }
+
+  /** Someone said something, to him or to others: they're still here. */
+  heard(room: string, hubId: number) {
+    this.active.set(`${room}|${hubId}`, this.now());
+  }
+
+  /** Whether he is standing with someone (within `m` metres of them). */
+  isWith(room: string, hubId: number, m = 15): boolean {
+    const s = this.states.get(room), p = this.where.get(room)?.get(hubId);
+    return !!s && !!p && !s.trip && Math.hypot(p[0] - s.at[0], p[1] - s.at[1]) <= m;
   }
 
   /**
@@ -216,14 +236,17 @@ export class ZekeRounds {
    * follows if they move on (they may walk, fly or teleport away), instead of going back to his rounds.
    *
    * `requested` means he was asked to: until he has been there, people merely arriving or talking
-   * nearby don't divert him. Returns false when he isn't going (can't see them, too far, or busy).
+   * nearby don't divert him. `spoken` means they talk to him: while a conversation is going, somebody
+   * arriving elsewhere doesn't end it. Returns false when he isn't going (can't see them, too far, or busy).
    */
-  attend(room: string, hubId: number, opts: { maxDistance?: number; mode?: TravelRequest; requested?: boolean } = {}): boolean {
-    const { maxDistance = 400, mode = "auto", requested = false } = opts;
+  attend(room: string, hubId: number, opts: { maxDistance?: number; mode?: TravelRequest; requested?: boolean; spoken?: boolean } = {}): boolean {
+    const { maxDistance = 400, mode = "auto", requested = false, spoken = false } = opts;
     const s = this.states.get(room);
     const p = this.where.get(room)?.get(hubId);
     if (!s || !p) return false;
     const same = s.goal?.person === hubId;
+    if (same && spoken) s.goal!.spokeAt = this.now();
+    if (!same && !requested && !spoken && s.goal?.person !== undefined && this.now() - (s.goal.spokeAt ?? -Infinity) < TALKING_S * 1000 && this.where.get(room)?.has(s.goal.person)) return false;
     if (!requested && s.goal?.requested && (s.trip || this.now() < s.waitUntil)) {
       if (same && !s.trip) s.waitUntil = this.now() + (this.o.attendS ?? 180) * 1000;
       return same;
@@ -235,7 +258,7 @@ export class ZekeRounds {
       s.goal!.requested ||= requested;
       return true;
     }
-    s.goal = { person: hubId, mode, requested, since: this.now() };
+    s.goal = { person: hubId, mode, requested, since: this.now(), spokeAt: spoken ? this.now() : same ? s.goal?.spokeAt : undefined };
     s.waitUntil = this.now() + (this.o.attendS ?? 180) * 1000;
     this.headFor(s, p);
     return true;
@@ -302,6 +325,11 @@ export class ZekeRounds {
         }
         // Re-send now and then so newcomers see him (presence keeps the last position anyway).
         if (now - s.lastSent > 30_000) this.send(s, true);
+        continue;
+      }
+      // Time is up, but they're still here: stay with them. He only moves on once they left or went quiet.
+      if (p && now - (this.active.get(`${room}|${person}`) ?? -Infinity) < STILL_HERE_S * 1000) {
+        s.waitUntil = now + 20_000;
         continue;
       }
       // On to the next stop of his rounds, on foot.

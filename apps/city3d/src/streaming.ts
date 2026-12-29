@@ -1,4 +1,4 @@
-import { AssetContainer, LoadAssetContainerAsync, TransformNode, Vector3 as V3, type Scene, type Vector3 } from "@babylonjs/core";
+import { AssetContainer, LoadAssetContainerAsync, TransformNode, Vector3 as V3, type Scene, type Vector3 } from "./babylon";
 import type { WorldManifest, WorldModel } from "@emerald-city/world";
 
 export interface StreamEvents {
@@ -30,12 +30,16 @@ export class WorldStreamer {
     private readonly glbBase = "/unity/legacy/",
   ) {}
 
+  /** Models that failed: when to try again, waiting longer each time. A phone must not fetch megabytes over and over. */
+  private readonly failed = new Map<string, { times: number; until: number }>();
+
   update(at: Vector3): void {
+    const now = Date.now();
     for (const m of this.world.models) {
       const d = m.anchor ? Math.hypot(at.x - m.anchor.x, at.y - m.anchor.y, at.z - m.anchor.z) : 0;
       const want = !m.anchor || m.radius === null || d <= m.radius;
       const drop = m.anchor && m.radius !== null && d > m.radius * this.hysteresis;
-      if (want && !this.loaded.has(m.id) && !this.loading.has(m.id)) void this.load(m);
+      if (want && !this.loaded.has(m.id) && !this.loading.has(m.id) && now >= (this.failed.get(m.id)?.until ?? 0)) void this.load(m);
       else if (drop && this.loaded.has(m.id)) this.unload(m);
     }
     this.events.onProgress(this.loading.size, this.loaded.size);
@@ -73,9 +77,12 @@ export class WorldStreamer {
       }
       container.addAllToScene();
       this.loaded.set(m.id, container);
+      this.failed.delete(m.id);
       this.events.onLoaded(m, container);
     } catch (err) {
       console.error(`failed to load ${m.file}`, err);
+      const times = (this.failed.get(m.id)?.times ?? 0) + 1;
+      this.failed.set(m.id, { times, until: Date.now() + Math.min(10_000 * 3 ** (times - 1), 600_000) });
     } finally {
       this.loading.delete(m.id);
     }

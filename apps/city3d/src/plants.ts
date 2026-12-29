@@ -6,7 +6,7 @@
  * are. Matrices are worked out once, when plants are added, and grouped in cells, so following the
  * viewer mostly copies whole cells.
  */
-import { Color3, Constants, Mesh, PBRMaterial, RawTexture, Texture, VertexData, type AbstractMesh, type Scene } from "@babylonjs/core";
+import { Color3, Constants, Mesh, PBRMaterial, RawTexture, Texture, VertexData, type AbstractMesh, type Scene } from "./babylon";
 
 export type PlantKind =
   | "spruce" | "larch" | "birch" | "palm" | "palmetto" | "cedar" | "poinciana" | "broadleaf"

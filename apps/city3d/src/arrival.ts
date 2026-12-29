@@ -2,7 +2,7 @@
  * First impressions, after the Bevy client (hub-culture/emerald-city-bevy): an arrival flight in
  * from the sea over Emerald City to the plaza, and a "You're at" card when you reach a place.
  */
-import { Vector3, type Scene, type UniversalCamera } from "@babylonjs/core";
+import { Vector3, type Scene, type UniversalCamera } from "./babylon";
 
 const DURATION = 11; // seconds
 

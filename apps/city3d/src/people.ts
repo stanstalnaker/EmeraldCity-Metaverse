@@ -12,7 +12,7 @@ import {
   Vector3,
   type Scene,
   type UniversalCamera,
-} from "@babylonjs/core";
+} from "./babylon";
 import { deriveSigil, rooms, type Actor, type CallAction, type ClientMessage, type Position, type ServerMessage } from "@emerald-city/core";
 import { standBy } from "./stand";
 import { mandalaTexture, sigilColour } from "./mandala-art";
@@ -51,6 +51,8 @@ interface Avatar {
   /** False until we hear where they are (they just arrived, or their tab is in the background): not drawn yet. */
   placed: boolean;
   bubble?: { mesh: Mesh; until: number };
+  /** Their name, over their head. */
+  label?: Mesh;
   /** We are standing in them, so they are not drawn. */
   inside?: boolean;
   audio?: { panner: PannerNode };
@@ -77,7 +79,7 @@ export class People {
   /** Rooms whose "N people here" line was already shown. */
   private announced = new Set<string>();
   /** Zeke's figure: a stand-in by the arrival point until the real Zeke (zeke-host) is in this world, then his. */
-  private host?: { root: TransformNode; live: boolean };
+  private host?: { root: TransformNode; live: boolean; label?: Mesh };
 
   constructor(private readonly o: PeopleOptions) {
     this.room = rooms.world(o.worldSlug);
@@ -358,6 +360,7 @@ export class People {
         a.bubble.mesh.dispose(false, true);
         a.bubble = undefined;
       }
+      this.sizeSigns(a);
       if (a.audio && this.audioCtx) {
         const t = this.audioCtx.currentTime;
         a.audio.panner.positionX.setValueAtTime(a.root.position.x, t);
@@ -429,10 +432,29 @@ export class People {
 
   private showBubble(a: Avatar, text: string) {
     a.bubble?.mesh.dispose(false, true);
-    const mesh = textPlane(this.o.scene, text.length > 80 ? text.slice(0, 77) + "…" : text, "#0c1411ee", "#ffffff", 3.6);
+    // A few short lines: the whole of it is in the chat.
+    const mesh = textPlane(this.o.scene, wrapWords(text, 30, 3), "#0c1411ee", "#ffffff", 1.6);
     mesh.parent = a.root;
-    mesh.position.y = 2.75;
+    if (a.inside) mesh.visibility = 0;
     a.bubble = { mesh, until: performance.now() + 7000 };
+    this.sizeSigns(a);
+  }
+
+  /** Keep a name and what they say readable from afar without covering the view from close by. */
+  private sizeSigns(a: Pick<Avatar, "root" | "label" | "bubble">) {
+    a.label ??= a.root.getChildMeshes(true).find((m) => m.name === "name-label") as Mesh | undefined;
+    // Zeke's mark floats where his words appear: it makes way while he speaks.
+    if (this.host?.root === a.root) a.root.getChildMeshes(true).find((m) => m.name === "zeke-soul")?.setEnabled(!a.bubble);
+    const cam = this.o.camera, engine = this.o.scene.getEngine();
+    const d = Vector3.Distance(cam.position, a.root.position.add(new Vector3(0, 1.7, 0)));
+    let y = NAME_FOOT;
+    for (const [sign, share] of [[a.label, 0.24], [a.bubble?.mesh, 0.42]] as const) {
+      if (!sign) continue;
+      const box = sign.getBoundingInfo().boundingBox.extendSize, k = signScale(d, box.x * 2, cam.fov, engine.getRenderWidth() / engine.getRenderHeight(), share);
+      sign.scaling.setAll(k);
+      sign.position.y = y + box.y * k;
+      y += box.y * 2 * k + 0.05 * k;
+    }
   }
 
   /** Zeke, the host: always visible by the arrival point; click to ask him something. */
@@ -464,7 +486,8 @@ export class People {
     root.getChildMeshes().forEach((m) => (m.metadata = { zekeHost: true }));
     this.host = { root, live: false };
     this.o.scene.onBeforeRenderObservable.add(() => {
-      if (this.host?.live) return; // the real Zeke faces the way he walks
+      if (!this.host || this.host.live) return; // the real Zeke faces the way he walks
+      this.sizeSigns(this.host);
       root.rotation.y = Math.atan2(this.o.camera.position.x - root.position.x, this.o.camera.position.z - root.position.z);
     });
   }
@@ -586,8 +609,9 @@ function makeAvatar(scene: Scene, actor: Actor, tint?: Color3): TransformNode {
     rm.disableLighting = true;
     ring.material = rm;
   }
-  const label = textPlane(scene, `${isAgent ? "AI · " : ""}${actor.displayName}`, isAgent ? "#0e6f7add" : "#000000aa", "#ffffff", 2.4);
+  const label = textPlane(scene, [`${isAgent ? "AI · " : ""}${actor.displayName}`], isAgent ? "#0e6f7add" : "#000000aa", "#ffffff", 2.4);
   label.parent = root;
+  label.name = "name-label";
   label.position.y = 2.2;
   for (const m of root.getChildMeshes()) {
     m.isPickable = true;
@@ -685,24 +709,53 @@ function initialsTexture(scene: Scene, name: string, bg: Color3): DynamicTexture
   return tex;
 }
 
-function textPlane(scene: Scene, text: string, bg: string, fg: string, width: number): Mesh {
-  const px = Math.min(1024, Math.max(256, text.length * 26));
-  const tex = new DynamicTexture(`label-${text.slice(0, 16)}`, { width: px, height: 96 }, scene, true);
+/** The foot of someone's name, just over their head (m). */
+const NAME_FOOT = 2.03;
+
+/**
+ * How large to draw a sign `width` m wide, `d` m away: its full size from 6 m on; nearer, it shrinks as you
+ * approach so it looks no larger; and it never takes more than `share` of the view across (twice that when
+ * the view is upright, as on a phone).
+ */
+export function signScale(d: number, width: number, fov: number, aspect: number, share: number): number {
+  const across = 2 * Math.max(0.3, d) * Math.tan(fov / 2) * aspect;
+  return Math.min(1, Math.max(0.3, d) / 6, (across * (aspect < 1 ? share * 2 : share)) / width);
+}
+
+/** Text as at most `lines` lines of about `max` letters, ending in "…" when there was more. */
+export function wrapWords(text: string, max: number, lines: number): string[] {
+  const out: string[] = [];
+  let line = "";
+  for (const word of text.trim().split(/\s+/).map((w) => (w.length > max ? `${w.slice(0, max - 1)}…` : w))) {
+    if (line && line.length + 1 + word.length > max) {
+      out.push(line);
+      line = word;
+    } else line = line ? `${line} ${word}` : word;
+  }
+  if (line) out.push(line);
+  if (out.length <= lines) return out;
+  return [...out.slice(0, lines - 1), `${out[lines - 1]!.replace(/[\s.,;:…]+$/, "")}…`];
+}
+
+function textPlane(scene: Scene, lines: string[], bg: string, fg: string, width: number): Mesh {
+  const text = lines[0] ?? "", high = 44 + 52 * lines.length;
+  const px = Math.min(1024, Math.max(256, Math.max(...lines.map((l) => l.length)) * 26));
+  const tex = new DynamicTexture(`label-${text.slice(0, 16)}`, { width: px, height: high }, scene, true);
   tex.hasAlpha = true;
   const ctx = tex.getContext() as unknown as CanvasRenderingContext2D;
   ctx.fillStyle = bg;
   const r = 30;
   ctx.beginPath();
-  ctx.roundRect(0, 0, px, 96, r);
+  ctx.roundRect(0, 0, px, high, r);
   ctx.fill();
   ctx.fillStyle = fg;
   ctx.font = "600 44px system-ui, sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(text, px / 2, 50);
+  lines.forEach((l, i) => ctx.fillText(l, px / 2, 50 + i * 52, px - 32));
   tex.update();
   const w = Math.min(width * 2, (px / 256) * (width / 2));
-  const plane = MeshBuilder.CreatePlane(`label-${text.slice(0, 16)}`, { width: w, height: (w * 96) / px }, scene);
+  const plane = MeshBuilder.CreatePlane(`label-${text.slice(0, 16)}`, { width: w, height: (w * high) / px }, scene);
   plane.billboardMode = Mesh.BILLBOARDMODE_ALL;
   const m = new StandardMaterial(`label-mat-${text.slice(0, 16)}`, scene);
   m.diffuseTexture = tex;

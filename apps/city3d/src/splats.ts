@@ -1,5 +1,5 @@
 import "@babylonjs/loaders/SPLAT";
-import { LoadAssetContainerAsync, TransformNode, type AbstractMesh, type Scene } from "@babylonjs/core";
+import { LoadAssetContainerAsync, TransformNode, type AbstractMesh, type Scene } from "./babylon";
 import type { WorldManifest } from "@emerald-city/world";
 
 /**

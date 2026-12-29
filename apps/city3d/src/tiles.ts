@@ -3,7 +3,7 @@
  * detail, far ones at a half to an eighth of it, with short skirts so no gap shows where the detail
  * changes. A few are rebuilt per frame as you move, so a phone never carries the island at full detail.
  */
-import { Color3, Mesh, PBRMaterial, StandardMaterial, VertexData, type AbstractMesh, type Scene } from "@babylonjs/core";
+import { Color3, Mesh, PBRMaterial, StandardMaterial, VertexData, type AbstractMesh, type Scene } from "./babylon";
 import { COVER, inHeightmap, type Terrain, type TileGround } from "@emerald-city/world";
 
 type RGB = [number, number, number];

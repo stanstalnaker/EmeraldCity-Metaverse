@@ -217,6 +217,9 @@ single sign-on with hubculture.city.
    ```
 4. **Serve** the build at vr.hubculture.city, with `/legacy/` and `/unity/` as on city.beta. Keep the
    old client at another address for a while, in case it's needed.
+5. **Shrink the houses' files** once on the server that holds `/srv/unity`, and again whenever they change:
+   `packages/world/scripts/shrink-unity.mjs` writes small copies beside the originals (93 MB becomes 2.5 MB).
+   The city asks for the small copies first and still works without them.
 
 Check:
 - signed in on hubculture.city, the 3D city shows your name and you appear in presence;

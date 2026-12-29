@@ -2,7 +2,7 @@
  * Light snow: a box of flakes that travels with the viewer. Every flake's place is worked out on the
  * graphics card from the time and its own number, so it costs one draw call and no work per frame.
  */
-import { Color3, Effect, Mesh, Ray, ShaderMaterial, Vector3, VertexData, type Camera, type Scene } from "@babylonjs/core";
+import { Color3, Effect, Mesh, Ray, ShaderMaterial, Vector3, VertexData, type Camera, type Scene } from "./babylon";
 
 const BOX = [34, 18, 34] as const;
 

@@ -12,7 +12,7 @@ import {
   type BaseTexture,
   type Scene,
   type UniversalCamera,
-} from "@babylonjs/core";
+} from "./babylon";
 import type { ScreenContent } from "@emerald-city/world";
 
 /**

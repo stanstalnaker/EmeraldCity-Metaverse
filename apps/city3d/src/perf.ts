@@ -1,4 +1,4 @@
-import { EngineInstrumentation, SceneInstrumentation, type AbstractEngine, type Scene, type UniversalCamera, Vector3 } from "@babylonjs/core";
+import { EngineInstrumentation, SceneInstrumentation, type AbstractEngine, type Scene, type UniversalCamera, Vector3 } from "./babylon";
 
 /**
  * Performance tools for testing on real devices (docs/DEVICE-TESTING.md).

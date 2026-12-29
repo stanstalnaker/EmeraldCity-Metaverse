@@ -3,7 +3,7 @@
  * Loads a legacy .babylon model in a real browser (so textures decode), and exports it as GLB with
  * Babylon's own glTF exporter. Mesh names are kept, so screens, lifts and interactions still match.
  */
-import { Engine, LoadAssetContainerAsync, Scene } from "@babylonjs/core";
+import { Engine, LoadAssetContainerAsync, Scene } from "./babylon";
 import { GLTF2Export } from "@babylonjs/serializers/glTF";
 
 async function convert(file: string): Promise<{ name: string; base64: string; meshes: number }> {

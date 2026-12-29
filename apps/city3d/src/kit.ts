@@ -2,7 +2,7 @@
  * Plain geometry for the houses built in code: flat faces gathered into one part per material, so a
  * whole house is a dozen draw calls. x is east, z north, y up; angles are degrees from east to north.
  */
-import { DynamicTexture, Mesh, Texture, VertexData, type Material, type Scene, type TransformNode } from "@babylonjs/core";
+import { DynamicTexture, Mesh, Texture, VertexData, type Material, type Scene, type TransformNode } from "./babylon";
 import earcut from "earcut";
 
 export type XZ = [number, number];

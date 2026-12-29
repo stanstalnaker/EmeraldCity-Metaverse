@@ -83,6 +83,27 @@ describe("Zeke host", () => {
   });
 });
 
+describe("carrying on a conversation", () => {
+  it("answers the person he's talking with without his name, until somebody else speaks or is named", async () => {
+    const on: Record<string, (...a: never[]) => unknown> = {};
+    const ana = { kind: "human" as const, hubId: 7, displayName: "Ana", avatar: null }, ben = { ...ana, hubId: 8, displayName: "Ben Hall" };
+    const agent = { onRequest: () => {}, on: (e: string, h: never) => ((on[e] = h), agent), off: () => agent, membersOf: () => [ana, ben], say: vi.fn(), join: () => {} };
+    const rounds = { heard: vi.fn(), attend: vi.fn(), body: () => null, isWith: (_: string, id: number) => id === 7 };
+    const ask = vi.fn().mockResolvedValue({ text: "Here you are", threadId: "t" });
+    startZekeHost({ agent: agent as never, zeke: { ask } as never, rounds: rounds as never, rooms: ["world:davos"], log: () => {} });
+    const say = (from: typeof ana, text: string) => on.said!(...(["world:davos", from, text] as never[]));
+    await say(ana, "how do I get to the ICON?");
+    expect(ask).toHaveBeenCalledTimes(0);
+    await say(ana, "Zeke, how do I get to the ICON?");
+    await say(ana, "and what's on tonight?");
+    expect(ask).toHaveBeenCalledTimes(2);
+    await say(ana, "Ben, are you coming?");
+    await say(ben, "sure");
+    await say(ana, "great, see you there");
+    expect(ask).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("Zeke's brain failing", () => {
   const visitor = { kind: "human" as const, hubId: 7, displayName: "Ana", avatar: null };
   type Handler = (from: typeof visitor, body: { text: string; room?: string }) => Promise<{ text: string; declined?: boolean }>;

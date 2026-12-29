@@ -7,7 +7,7 @@
  * Run on a model's meshes before realism.ts upgrades the materials (it copies alpha and treats
  * anything below 0.95 as glass).
  */
-import { Color3, MultiMaterial, PBRMaterial, StandardMaterial, type AbstractMesh, type Material } from "@babylonjs/core";
+import { Color3, MultiMaterial, PBRMaterial, StandardMaterial, type AbstractMesh, type Material } from "./babylon";
 
 /** Material name → alpha (all alpha-blended). */
 export const LEGACY_ALPHA: Record<string, number> = {

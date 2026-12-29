@@ -1,4 +1,4 @@
-import { MeshBuilder, Vector3, type Mesh, type Scene, type UniversalCamera } from "@babylonjs/core";
+import { MeshBuilder, Vector3, type Mesh, type Scene, type UniversalCamera } from "./babylon";
 import type { Portal } from "@emerald-city/world";
 
 /**

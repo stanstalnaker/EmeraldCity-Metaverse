@@ -15,7 +15,7 @@ import {
   Vector3,
   VertexData,
   type AbstractMesh,
-} from "@babylonjs/core";
+} from "./babylon";
 import "@babylonjs/loaders/glTF";
 import earcut from "earcut";
 import { gunzipSync } from "fflate";
@@ -197,7 +197,38 @@ export async function buildLandscape(scene: Scene, world: WorldManifest, heightm
     out.push(m);
   }
 
-  // ---- Imported Unity models (converted FBX → GLB). Each model loads once; meshes are instanced.
+  // ---- Generated cities (packages/worldgen): one thin-instanced mesh per batch, invisible colliders.
+  for (const city of world.generated ?? []) out.push(...generatedCity(scene, city));
+
+  // ---- Portals to other worlds
+  const portals = (world.portals ?? []).map((p) => ({ ...p, rotationY: portalFacing(p, world.defaultSpawn.position) }));
+  for (const p of portals) out.push(...portal(scene, p));
+
+  const surfaceAt = (x: number, z: number) => {
+    if (!t || !heights) return null;
+    if (tiles && (t.tiles!.over ? tiles.tileAt(x, z) >= 0 : !inHeightmap(t, x, z))) return groundHeight(t, heights, tiles, x, z);
+    const res = t.resolution;
+    const step = res > 600 ? 2 : 1;
+    const g = terrainGrid(t, x, z);
+    const n = Math.floor((res - 1) / step);
+    const cr = Math.min(Math.max(g.row / step, 0), n - 0.001), cc = Math.min(Math.max(g.col / step, 0), n - 0.001);
+    const i = Math.floor(cr), j = Math.floor(cc), fr = cr - i, fc = cc - j;
+    const h = (r: number, c: number) => heights![r * step * res + c * step]!;
+    // The mesh splits each grid cell into two triangles; follow the same split.
+    const raw = fr + fc <= 1
+      ? h(i, j) + (h(i, j + 1) - h(i, j)) * fc + (h(i + 1, j) - h(i, j)) * fr
+      : h(i + 1, j + 1) + (h(i + 1, j) - h(i + 1, j + 1)) * (1 - fc) + (h(i, j + 1) - h(i + 1, j + 1)) * (1 - fr);
+    return (raw / 65535) * t.height + t.origin[1];
+  };
+  return { meshes: out, groundAt, surfaceAt, portals, tiles, groundMaterial };
+}
+
+/**
+ * The imported houses' models and furniture (converted FBX → GLB). Tens of megabytes for one house, so
+ * main.ts asks for them only once somebody is near. Each model loads once; its meshes are copied.
+ */
+export async function furnish(scene: Scene, world: WorldManifest, assetBase: string): Promise<AbstractMesh[]> {
+  const out: AbstractMesh[] = [];
   const byFile = new Map<string, Placement[]>();
   for (const m of world.meshes ?? []) byFile.set(m.file, [...(byFile.get(m.file) ?? []), m]);
   await Promise.all(
@@ -205,7 +236,8 @@ export async function buildLandscape(scene: Scene, world: WorldManifest, heightm
       const url = assetBase + encodeURI(file.replace(/\.[^.]+$/, ".glb"));
       let container;
       try {
-        container = await LoadAssetContainerAsync(url, scene);
+        // The shrunk copy (packages/world/scripts/shrink-unity.mjs) where there is one.
+        container = await LoadAssetContainerAsync(url.replace(/\.glb$/, ".lite.glb"), scene).catch(() => LoadAssetContainerAsync(url, scene));
       } catch {
         console.info("model not converted yet:", file);
         return;
@@ -239,33 +271,21 @@ export async function buildLandscape(scene: Scene, world: WorldManifest, heightm
           out.push(inst);
         }
       }
+      // The sources have done their work (the tiles alone are 20,000 nodes to look through every frame).
+      // Shapes and materials that copies use live on with the copies.
+      for (const m of container.meshes) m.dispose(true, false);
+      for (const n of container.transformNodes) n.dispose(true, false);
     }),
   );
+  return out;
+}
 
-  // ---- Generated cities (packages/worldgen): one thin-instanced mesh per batch, invisible colliders.
-  for (const city of world.generated ?? []) out.push(...generatedCity(scene, city));
-
-  // ---- Portals to other worlds
-  const portals = (world.portals ?? []).map((p) => ({ ...p, rotationY: portalFacing(p, world.defaultSpawn.position) }));
-  for (const p of portals) out.push(...portal(scene, p));
-
-  const surfaceAt = (x: number, z: number) => {
-    if (!t || !heights) return null;
-    if (tiles && (t.tiles!.over ? tiles.tileAt(x, z) >= 0 : !inHeightmap(t, x, z))) return groundHeight(t, heights, tiles, x, z);
-    const res = t.resolution;
-    const step = res > 600 ? 2 : 1;
-    const g = terrainGrid(t, x, z);
-    const n = Math.floor((res - 1) / step);
-    const cr = Math.min(Math.max(g.row / step, 0), n - 0.001), cc = Math.min(Math.max(g.col / step, 0), n - 0.001);
-    const i = Math.floor(cr), j = Math.floor(cc), fr = cr - i, fc = cc - j;
-    const h = (r: number, c: number) => heights![r * step * res + c * step]!;
-    // The mesh splits each grid cell into two triangles; follow the same split.
-    const raw = fr + fc <= 1
-      ? h(i, j) + (h(i, j + 1) - h(i, j)) * fc + (h(i + 1, j) - h(i, j)) * fr
-      : h(i + 1, j + 1) + (h(i + 1, j) - h(i + 1, j + 1)) * (1 - fc) + (h(i, j + 1) - h(i + 1, j + 1)) * (1 - fr);
-    return (raw / 65535) * t.height + t.origin[1];
-  };
-  return { meshes: out, groundAt, surfaceAt, portals, tiles, groundMaterial };
+/** The middle of the imported house and how far it reaches (m), or null in a world without one. */
+export function furnished(world: Pick<WorldManifest, "meshes">): { x: number; z: number; r: number } | null {
+  const at = (world.meshes ?? []).map((m) => m.position);
+  if (!at.length) return null;
+  const mid = (k: 0 | 2) => (Math.min(...at.map((p) => p[k])) + Math.max(...at.map((p) => p[k]))) / 2, x = mid(0), z = mid(2);
+  return { x, z, r: Math.max(...at.map((p) => Math.hypot(p[0] - x, p[2] - z))) };
 }
 
 /** Unit shapes with their bottom at y = 0, matching InstanceBatch transforms. */
@@ -389,7 +409,12 @@ function material(scene: Scene, w: WorldMaterial | undefined, assetBase: string)
   m.diffuseColor = new Color3(c[0], c[1], c[2]);
   if (c[3] < 1 || w?.transparent) m.alpha = Math.max(0.25, c[3]);
   if (w?.texture) {
-    const tex = new Texture(assetBase + encodeURI(w.texture.replace(/\.[^.]+$/, ".png")), scene);
+    // The shrunk copy (packages/world/scripts/shrink-unity.mjs), or the original where there's none.
+    const file = assetBase + encodeURI(w.texture.replace(/\.[^.]+$/, "")), original = () => tex.updateURL(`${file}.png`, null, undefined);
+    let tried = false;
+    const tex: Texture = new Texture(`${file}.webp`, scene, undefined, undefined, undefined, undefined, () => {
+      if (!tried) (tried = true), setTimeout(original);
+    });
     if (w.tiling) {
       tex.uScale = w.tiling[0];
       tex.vScale = w.tiling[1];

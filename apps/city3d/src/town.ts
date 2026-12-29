@@ -21,7 +21,7 @@
  * island (21,000 buildings) stays within reach of a phone, and collisions only test nearby chunks.
  * Map data © OpenStreetMap contributors, ODbL (credited in the world's attribution).
  */
-import { Color3, DynamicTexture, Mesh, PBRMaterial, Texture, VertexData, type AbstractMesh, type Scene } from "@babylonjs/core";
+import { Color3, DynamicTexture, Mesh, PBRMaterial, Texture, VertexData, type AbstractMesh, type Scene } from "./babylon";
 import earcut from "earcut";
 import { COVER, matchVenues, type OsmBuilding, type OsmTown, type TileGround, type Venue } from "@emerald-city/world";
 import type { Plant, PlantKind, Plants } from "./plants";

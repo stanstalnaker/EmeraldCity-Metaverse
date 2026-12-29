@@ -2,7 +2,7 @@
  * What plays on the ICON's LED wall: slides drawn in code from hubicon.co (its site can't be embedded, and
  * its pictures can't be used in 3D from another site). Tapping the wall opens the photographs and the site.
  */
-import { Color3, StandardMaterial, type DynamicTexture, type Mesh, type Scene } from "@babylonjs/core";
+import { Color3, StandardMaterial, type DynamicTexture, type Mesh, type Scene } from "./babylon";
 
 /** The real wall is 16:9. */
 export const LED_SIZE: [number, number] = [2048, 1152];

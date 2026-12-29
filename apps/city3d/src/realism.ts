@@ -29,7 +29,7 @@ import {
   type Camera,
   type Light,
   type Material,
-} from "@babylonjs/core";
+} from "./babylon";
 import { SkyMaterial } from "@babylonjs/materials/sky";
 
 export interface Realism {

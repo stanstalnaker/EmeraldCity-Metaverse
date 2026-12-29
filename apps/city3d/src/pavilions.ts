@@ -2,7 +2,7 @@
  * Hub Culture's pavilions (hubicon.co), each built in place from its drawings or photographs:
  * the ICON (icon-pavilion.ts), its sibling the AGENT (agent-pavilion.ts) and the Techlodge (techlodge.ts).
  */
-import { DynamicTexture, Texture, TransformNode, Vector3, type Mesh, type Scene } from "@babylonjs/core";
+import { DynamicTexture, Texture, TransformNode, Vector3, type Mesh, type Scene } from "./babylon";
 import type { Pavilion } from "@emerald-city/world";
 import { AGENT, buildAgent } from "./agent-pavilion";
 import { buildIcon, ICON } from "./icon-pavilion";
