@@ -25,6 +25,8 @@ import { buildPavilions, iconInside } from "./pavilions";
 import { buildVillas, villaFront } from "./villas";
 import { buildLandscape } from "./landscape";
 import { People } from "./people";
+import { setupHelloHall } from "./hello";
+import { groundAt } from "./hello/shape";
 import { chooseQuality, keepSharp, runBenchmark, startPerfOverlay } from "./perf";
 import { chatChannel, chatLine, openChat, setupChat } from "./chat";
 import { setupPhone } from "./phone";
@@ -153,6 +155,8 @@ async function main() {
   // Emerald City's deluxe glass villas (in place of the 2017 type-4 houses).
   if (world.villas?.length) look.adopt(buildVillas(scene, world.villas));
   let mapTown: OsmTown | null = null;
+  // The Hello World conference hall, among its palms.
+  const halls = legacyLook ? [] : (world.halls ?? []).map((h) => setupHelloHall(scene, camera, h, (m) => look.adopt(m), q.quality === "low" ? 85 : q.quality === "medium" ? 150 : 220));
   // Landscape worlds (Davos, Bermuda): terrain, forest, water, imported shapes and models, portals.
   const landscape = world.terrain || world.primitives?.length || world.portals?.length || world.generated?.length
     ? await buildLandscape(scene, params.has("lite") ? { ...world, trees: undefined, meshes: [] } : world, WORLDS[worldSlug]!.heights ?? null, unityBase, WORLDS[worldSlug]!.tiles ?? null)
@@ -363,6 +367,7 @@ async function main() {
     const portalTo = pick.pickedMesh.metadata?.portal as string | undefined;
     const portal = landscape?.portals.find((p) => p.to === portalTo);
     if (portal) return travel(portal);
+    if (halls.some((h) => h.click(pick.pickedMesh!))) return;
     if (interactions.click(pick.pickedMesh, pick.pickedPoint)) return;
     const name = (pick.pickedMesh.metadata?.screenOf as string | undefined) ?? pick.pickedMesh.name;
     const content = screens.get(name);
@@ -371,7 +376,15 @@ async function main() {
   };
   scene.onBeforeRenderObservable.add(() => interactions.tick());
   // Walk, run, jump, fly; terrain worlds stand on the heightmap (cheaper than 260k-vertex collisions).
-  const mover = setupMovement(scene, camera, { groundAt: landscape ? (x: number, z: number) => landscape.surfaceAt(x, z) ?? landscape.groundAt(x, z) : null, flying: params.has("fly") });
+  // The city is flat but for the hall's mound.
+  const hallGround = (x: number, z: number) => {
+    for (const h of world.halls ?? []) {
+      const y = groundAt(h.position, h.rotationY, x, z);
+      if (y !== null) return y;
+    }
+    return null;
+  };
+  const mover = setupMovement(scene, camera, { groundAt: (x, z) => hallGround(x, z) ?? landscape?.surfaceAt(x, z) ?? landscape?.groundAt(x, z) ?? null, flying: params.has("fly") });
   // Portals: walk (or fly) through one, or click it, to travel to that world.
   let travelling = false;
   const travelTo = (slug: string, label: string) => {
@@ -457,7 +470,7 @@ async function main() {
   // "You're at …" when you reach one of the city's places.
   const card = placeCard(
     worldSlug === "emerald-city"
-      ? MAP_STOPS.map((st) => ({ label: st.label, blurb: PLACE_BLURBS[st.label], x: st.pos[0], z: st.pos[2] }))
+      ? [...MAP_STOPS.map((st) => ({ label: st.label, x: st.pos[0], z: st.pos[2] })), ...world.teleports.filter((t) => t.id.startsWith("hub-")).map((t) => ({ label: t.label, x: t.position.x, z: t.position.z }))].map((s) => ({ ...s, blurb: PLACE_BLURBS[s.label] }))
       : world.teleports.filter((t) => t.group === "kiosk").map((t) => ({ label: t.label, x: t.position.x, z: t.position.z })),
     () => camera.position,
   );
@@ -569,6 +582,9 @@ async function main() {
       for (const [id, sp] of Object.entries(world.spawns)) {
         if (/^\d+$/.test(id)) markers.push({ label: propertyLabel(id), x: sp.position.x, z: sp.position.z, kind: "property", go: stand(sp.position.x, sp.position.y, sp.position.z, sp.rotationY) });
       }
+      // Hub Culture's own places that aren't in the 2021 map (the Hello World hall).
+      for (const t of world.teleports.filter((t) => t.id.startsWith("hub-") && !t.id.endsWith("-inside")))
+        markers.push({ label: t.label, x: t.position.x, z: t.position.z, kind: "pavilion", go: stand(t.position.x, t.position.y, t.position.z, t.rotationY) });
       for (const v of world.villas ?? []) {
         const { position, yaw } = villaFront(v);
         markers.push({ label: villaLabel(v.id), x: v.position[0], z: v.position[2], kind: "property", go: () => goTo(position, yaw) });
@@ -580,7 +596,7 @@ async function main() {
     const t = world.terrain;
     const a = world.defaultSpawn.position;
     const bounds = worldSlug === "emerald-city"
-      ? { minX: -1810, maxX: 1810, minZ: -1810, maxZ: 1810 } // the legacy map covers the terrain's square
+      ? { minX: -2370, maxX: 2370, minZ: -2370, maxZ: 2370 } // measured: the drawn house rows against the real ones
       : worldSlug === "bermuda" && t?.tiles
         ? squareAround(t.tiles)
       : mapTown

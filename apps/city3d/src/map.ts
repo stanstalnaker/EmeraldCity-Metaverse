@@ -1,6 +1,6 @@
 /**
  * The map (M): a live, north-up map of the world you're in, for every world.
- *  - Emerald City: the city map, lined up with the world (it covers the terrain's ±1,810 m square),
+ *  - Emerald City: the city map, lined up with the world (the picture covers a ±2,370 m square),
  *    so its radial streets, villa rows, boulevards and plazas show as drawn.
  *  - Worlds with terrain (Davos, Bermuda): shaded relief with sea and lakes, and, where a real town is
  *    mapped (Davos), its streets, buildings, railway and river.
