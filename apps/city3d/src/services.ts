@@ -33,6 +33,14 @@ export interface PersonHere {
   distance: number | null;
 }
 
+export interface MyAgents {
+  launchUrl: string;
+  items: MyAgent[];
+  /** Mine, but HubID hasn't managed to set them up yet. */
+  notReady?: { id: number; name: string }[];
+  error: string | null;
+}
+
 export interface MyAgent {
   id: number;
   name: string;
@@ -40,6 +48,17 @@ export interface MyAgent {
   tier: string | null;
   /** Its owner has it in the city (agent-host runs it). */
   inCity?: boolean;
+  /** The world it is posted to, when in the city. */
+  island?: string | null;
+}
+
+/** Where an agent of mine is, in words, and the world to open to meet it (null when it is here, or not out). */
+export function agentWhere(a: MyAgent, here: boolean, world: string): { note: string; go: string | null } {
+  if (here) return { note: "Here now", go: null };
+  if (a.status !== "active") return { note: a.status === "suspended" ? "Paused" : a.status, go: null };
+  if (!a.inCity) return { note: "At home", go: null };
+  const at = WORLDS.find(([v]) => v === a.island);
+  return at && at[0] !== world ? { note: `In ${at[1]}`, go: at[0] } : { note: "In the city: on its way, or out exploring", go: null };
 }
 
 /** What an owner tells their agent (HubID, docs/AGENT-BRIEFS.md). Shared with hubculture.com and Telegram. */
@@ -76,7 +95,8 @@ const BRIEF_FIELDS: [keyof AgentBrief, string, number, string][] = [
 const WORLDS: [string, string][] = [["emerald-city", "Emerald City"], ["davos", "Davos"], ["bermuda", "Bermuda"]];
 
 /** Hub Culture's dashboard: add a sub profile of type bot in the AI group (Mandala agent). */
-export const AGENT_LAUNCH_URL = "https://hubculture.com/account/addsubprofile?type=bot&group=ai";
+export const AGENT_LAUNCH_URL = "https://hubculture.city/my-agents#launch";
+export const MY_AGENTS_URL = "https://hubculture.city/my-agents";
 
 /** The member API on the beta gate. */
 export class MemberApi {
@@ -112,7 +132,7 @@ export class MemberApi {
   }
   /** The member's Mandala agents (HubID bots and AI sub-profiles) and where to launch a new one. */
   agents() {
-    return this.call<{ launchUrl: string; items: MyAgent[]; error: string | null }>("agents");
+    return this.call<MyAgents>("agents");
   }
   agentBrief(id: number) {
     return this.call<{ brief: AgentBrief; notes: AgentNote[] }>(`agents/${id}/brief`);
@@ -167,6 +187,8 @@ type Panel = "people" | "wallet" | "profile";
 
 export function setupServices(o: {
   api: MemberApi;
+  /** The world on screen. */
+  world: string;
   /** Everyone in this world now (presence), nearest first. */
   here: () => PersonHere[];
   /** Stand next to someone in this world. */
@@ -184,7 +206,7 @@ export function setupServices(o: {
   let me: Me | null = null;
   let friends: Friend[] = [];
   let tab: "here" | "friends" | "agents" = "here";
-  let agents: { launchUrl: string; items: MyAgent[]; error: string | null } | null = null;
+  let agents: MyAgents | null = null;
   let sendTo: { id: number; name: string } | null = null;
   /** The agent whose brief is open, and what HubID last said about it. */
   let briefOpen: number | null = null;
@@ -309,10 +331,15 @@ export function setupServices(o: {
       ${inWorld.length ? inWorld.map((p) => personRow(p.hubId, p.name, "agent", away(p), p.distance !== null)).join("") : `<p class="muted">No agents here right now.</p>`}
       <div class="kicker">Your agents</div>
       ${!agents ? `<p class="muted">Loading your agents…</p>` : mine.length
-        ? mine.map((a) => personRow(a.id, a.name, "agent", hereIds.has(a.id) ? "Here now" : a.inCity ? "In the city" : a.status === "active" ? "At home" : a.status, hereIds.has(a.id), null, true) + (briefOpen === a.id ? briefForm(a) : "")).join("")
-        : `<p class="muted">${esc(agents.error ?? "You haven't launched an agent yet.")}</p>`}
+        ? mine.map((a) => {
+            const at = agentWhere(a, hereIds.has(a.id), o.world);
+            return personRow(a.id, a.name, "agent", at.note, hereIds.has(a.id), null, true, at.go) + (briefOpen === a.id ? briefForm(a) : "");
+          }).join("")
+        : `<p class="muted">${esc(agents.error ?? (q ? "None of your agents has that name." : "No agents on this account yet."))}</p>`}
+      ${agents?.notReady?.length ? `<p class="muted small">HubID is still setting up ${esc(agents.notReady.map((a) => a.name).join(", "))}.</p>` : ""}
+      ${mine.length ? `<a class="btn wide" href="${MY_AGENTS_URL}" target="_blank" rel="noopener">Manage my agents ↗</a>` : ""}
       <a class="btn primary wide" href="${esc(launch)}" target="_blank" rel="noopener">Launch an agent ↗</a>
-      <p class="muted small">Agents are HubID sub-profiles you own, run by Zeke. Open one to tell it about you and what you want; it goes into the city, meets people and other agents, and reports back. Also on hubculture.com and in Telegram with /agent.</p>`;
+      <p class="muted small">Agents are HubID sub-profiles you own, run by Zeke. Open one to tell it about you and what you want; it goes into the city, meets people and other agents, and reports back. Also on hubculture.city and in Telegram with /agent.</p>`;
   }
 
   /** The owner's controls for one agent: tell it something, its brief, and what it reported. */
@@ -359,7 +386,7 @@ export function setupServices(o: {
       briefData = await o.api.saveAgentBrief(id, fields);
       briefMsg = { text: fields.in_city ? "Saved. It'll be in the city within a minute." : "Saved.", ok: true };
       const mine = agents?.items.find((x) => x.id === id);
-      if (mine) mine.inCity = !!fields.in_city;
+      if (mine) Object.assign(mine, { inCity: !!fields.in_city, island: fields.island });
     } catch (err) {
       briefMsg = { text: err instanceof Error ? err.message : String(err), ok: false };
     }
@@ -402,12 +429,13 @@ export function setupServices(o: {
     $("people-list").innerHTML = rows;
   }
 
-  function personRow(id: number, name: string, kind: "human" | "agent", note: string, canGo: boolean, picture?: string | null, mine = false) {
+  function personRow(id: number, name: string, kind: "human" | "agent", note: string, canGo: boolean, picture?: string | null, mine = false, world: string | null = null) {
     return `<div class="person" data-id="${id}" data-name="${esc(name)}">
       <span class="avatar${kind === "agent" ? " agent" : ""}">${picture ? `<img src="${esc(picture)}" alt="">` : esc(initials(name))}</span>
       <span class="who"><b>${esc(name)}</b><small>${kind === "agent" ? '<i class="ai">AI</i> ' : ""}${esc(note)}</small></span>
       ${canGo ? `<button class="btn mini" data-act="go">Go to</button>` : ""}
       ${canGo && o.message && tab === "here" ? `<button class="btn mini" data-act="dm">Message</button>` : ""}
+      ${world ? `<a class="btn mini" href="?world=${encodeURIComponent(world)}&meet=${id}">Go to</a>` : ""}
       ${mine ? `<button class="btn mini" data-act="brief">${briefOpen === id ? "Close" : "Brief"}</button>` : ""}
       ${kind === "human" ? `<button class="btn mini ven" data-act="ven">Send Ven</button>` : ""}
     </div>`;

@@ -17,6 +17,18 @@ describe("Ariel Sands terrain", () => {
     for (const [x, y, z] of palms) expect(Math.abs(ground(x, z) - y)).toBeLessThan(0.05);
   });
 
+  it("keeps the tennis court level on its terrace, with every post on the ground", () => {
+    const posts = w.primitives!.filter((p) => p.name?.startsWith("Column") && p.scale[1] === 2 && Math.hypot(p.position[0] - 155.4, p.position[2] - 222) < 20);
+    expect(posts.length).toBe(48);
+    for (const p of posts) {
+      expect(Math.abs(p.position[1] - posts[0]!.position[1])).toBeLessThan(0.05);
+      expect(Math.abs(p.position[1] - 2 - ground(p.position[0], p.position[2]))).toBeLessThan(0.15);
+    }
+    // Its boards stand clear of the grass.
+    const floor = w.primitives!.find((p) => p.name === "Floor")!.position;
+    expect(floor[1] + 0.5 - ground(floor[0], floor[2])).toBeGreaterThan(0.03);
+  });
+
   it("keeps the portals and the arrival point above the sea", () => {
     const sea = w.environment!.water![0]!.center[1];
     for (const p of w.portals ?? []) expect(ground(p.position[0], p.position[2])).toBeGreaterThan(sea + 0.5);

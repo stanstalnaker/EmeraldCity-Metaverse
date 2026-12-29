@@ -9,20 +9,12 @@
  * x is east, z north, y up from the ground floor (0); angles are degrees from east, turning to north.
  * What you see is gathered into one mesh per material; what you bump into is one unseen, simpler mesh.
  */
-import { Color3, DynamicTexture, Mesh, PBRMaterial, StandardMaterial, Texture, VertexData, type Scene, type TransformNode } from "@babylonjs/core";
-import earcut from "earcut";
+import { Color3, PBRMaterial, StandardMaterial, type Mesh, type Scene, type Texture, type TransformNode } from "@babylonjs/core";
+import { at, Kit, meshes, picture, round, sector, type V3, type XZ } from "./kit";
 
-type XZ = [number, number];
-type V3 = [number, number, number];
 export type AgentMaterial =
   | "panel" | "steel" | "roof" | "concrete" | "inner" | "ceiling" | "floor" | "timber" | "walnut" | "frost" | "glass"
   | "acrylic" | "alu" | "black" | "deck" | "stone" | "snow" | "led" | "sign" | "hull";
-export interface AgentPart {
-  positions: number[];
-  normals: number[];
-  uvs: number[];
-  indices: number[];
-}
 
 /** Main measures (m). */
 export const AGENT = {
@@ -51,66 +43,10 @@ const WALLS = [18, 45, 90, 165, 255, 342];
 const DOORS: XZ[] = [[-18, 8], [20, 40], [47, 67], [143, 163], [167, 187], [257, 277], [321, 340]];
 
 const SIDES = 24;
-const at = (r: number, deg: number): XZ => [r * Math.cos((deg * Math.PI) / 180), r * Math.sin((deg * Math.PI) / 180)];
 
 /** The whole pavilion as plain geometry; `ground` gives the garden's height at a plan point, from the floor. */
 export function agentGeometry(ground: (x: number, z: number) => number, winter = true) {
-  const parts = new Map<string, AgentPart>();
-  /** Furniture is left out from afar. */
-  let near = false;
-  const part = (mat: AgentMaterial) => {
-    const k = `${mat}:${near ? "near" : "far"}`;
-    return parts.get(k) ?? parts.set(k, { positions: [], normals: [], uvs: [], indices: [] }).get(k)!;
-  };
-  const face = (mat: AgentMaterial, pts: V3[], n: V3, uv?: [number, number][], tris?: number[]) => {
-    const g = part(mat), from = g.positions.length / 3;
-    pts.forEach((p, i) => {
-      g.positions.push(...p);
-      g.normals.push(...n);
-      // One repeat of a texture is 2 m, along whatever direction the face runs.
-      g.uvs.push(...(uv?.[i] ?? (Math.abs(n[1]) > 0.7 ? [p[0] / 2, p[2] / 2] : [(p[0] * -n[2] + p[2] * n[0]) / 2, p[1] / 2])));
-    });
-    const list = tris ?? pts.slice(2).flatMap((_, i) => [0, i + 1, i + 2]);
-    for (let i = 0; i < list.length; i += 3) {
-      const [a, b, c] = [list[i]!, list[i + 1]!, list[i + 2]!], [p, q, r] = [pts[a]!, pts[b]!, pts[c]!];
-      const e: V3 = [q[0] - p[0], q[1] - p[1], q[2] - p[2]], f: V3 = [r[0] - p[0], r[1] - p[1], r[2] - p[2]];
-      const turn = (e[1] * f[2] - e[2] * f[1]) * n[0] + (e[2] * f[0] - e[0] * f[2]) * n[1] + (e[0] * f[1] - e[1] * f[0]) * n[2];
-      // Wound so the outside is the front, for drawing and for bumping into.
-      g.indices.push(from + a, from + (turn < 0 ? b : c), from + (turn < 0 ? c : b));
-    }
-  };
-  /** A flat shape, perhaps with holes, facing up or down. */
-  const flat = (mat: AgentMaterial, ring: XZ[], y: number, up: boolean, holes: XZ[][] = []) => {
-    const all = [ring, ...holes].flat(), starts: number[] = [];
-    let k = ring.length;
-    for (const h of holes) (starts.push(k), (k += h.length));
-    face(mat, all.map(([x, z]) => [x, y, z]), [0, up ? 1 : -1, 0], undefined, earcut(all.flat(), starts.length ? starts : undefined));
-  };
-  const side = (mat: AgentMaterial, a: XZ, b: XZ, y0: number | XZ, y1: number | XZ, toward: XZ | null, uv?: [number, number][]) => {
-    const l = Math.hypot(b[0] - a[0], b[1] - a[1]);
-    if (l < 1e-6) return;
-    let n: V3 = [(b[1] - a[1]) / l, 0, -(b[0] - a[0]) / l];
-    if (toward && (toward[0] - a[0]) * n[0] + (toward[1] - a[1]) * n[2] < 0) n = [-n[0], 0, -n[2]];
-    const [la, lb] = typeof y0 === "number" ? [y0, y0] : y0, [ha, hb] = typeof y1 === "number" ? [y1, y1] : y1;
-    face(mat, [[a[0], la, a[1]], [b[0], lb, b[1]], [b[0], hb, b[1]], [a[0], ha, a[1]]], n, uv);
-  };
-  /** An upright solid over a counter-clockwise outline. */
-  const prism = (mat: AgentMaterial, ring: XZ[], y0: number, y1: number, o: { bottom?: boolean; top?: boolean } = {}) => {
-    ring.forEach((a, i) => side(mat, a, ring[(i + 1) % ring.length]!, y0, y1, null));
-    if (o.top !== false) flat(mat, ring, y1, true);
-    if (o.bottom) flat(mat, ring, y0, false);
-  };
-  /** A box turned `deg` about its middle. */
-  const box = (mat: AgentMaterial, x: number, z: number, y0: number, y1: number, w: number, d: number, deg = 0, o?: { bottom?: boolean; top?: boolean }) => {
-    const c = Math.cos((deg * Math.PI) / 180), s = Math.sin((deg * Math.PI) / 180);
-    prism(mat, ([[-1, -1], [1, -1], [1, 1], [-1, 1]] as XZ[]).map(([u, v]): XZ => [x + (u * w * c - v * d * s) / 2, z + (u * w * s + v * d * c) / 2]), y0, y1, o);
-  };
-  const round = (x: number, z: number, r: number, n: number, turn = 0): XZ[] => Array.from({ length: n }, (_, i) => at(r, turn + (i * 360) / n)).map(([a, b]) => [x + a, z + b]);
-  /** The outline between two radii and two angles. */
-  const sector = (r0: number, r1: number, a: number, b: number, step = 7.5): XZ[] => {
-    const n = Math.max(1, Math.ceil((b - a) / step)), arc = (r: number) => Array.from({ length: n + 1 }, (_, i) => at(r, a + ((b - a) * i) / n));
-    return [...arc(r1), ...arc(r0).reverse()];
-  };
+  const kit = new Kit<AgentMaterial>(), { parts, face, flat, side, prism, box } = kit;
   const ringAt = (r: number) => round(0, 0, r, SIDES);
   const { radius: R, inside: I, upper: U, top: T, opening: O, rooms: B } = AGENT, under = U - AGENT.slab;
   const [d0, d1] = AGENT.door;
@@ -285,7 +221,7 @@ export function agentGeometry(ground: (x: number, z: number) => number, winter =
   prism("hull", sector(5.4, I, d0 - 18, d0 - 1), 0, 2.2);
 
   // ---- Furniture.
-  near = true;
+  kit.near = true;
   const chair = (mat: AgentMaterial, x: number, z: number, y: number, deg: number) => {
     // `deg` is the way the sitter faces.
     const [ux, uz] = at(1, deg), [vx, vz] = [-uz, ux];
@@ -343,7 +279,7 @@ export function agentGeometry(ground: (x: number, z: number) => number, winter =
   box("alu", qx, qz, U + 0.92, U + 0.96, 2.24, 0.54, 45);
   box("black", qx + 0.3, qz + 0.3, U + 0.96, U + 1.35, 0.5, 0.36, 45);
   box("hull", qx, qz, U, U + 1, 2.24, 0.54, 45);
-  near = false;
+  kit.near = false;
 
   // ---- The bridge: level from the door, then eight steps down to the garden.
   const G = AGENT.bridge, along = (deg: number, r: number): XZ => [G.x + r * Math.cos((deg * Math.PI) / 180), G.z + r * Math.sin((deg * Math.PI) / 180)];
@@ -393,16 +329,6 @@ export function agentGeometry(ground: (x: number, z: number) => number, winter =
     g.uvs[i * 2 + 1] = front ? (g.positions[i * 3 + 1]! - sy) / 1.9 : 0.02;
   }
   return parts;
-}
-
-/** Pictures drawn in code: the LED wall's rings, the sign, and the panels' fine flutes. */
-function picture(scene: Scene, name: string, w: number, h: number, draw: (g: CanvasRenderingContext2D) => void): DynamicTexture {
-  const t = new DynamicTexture(name, { width: w, height: h }, scene, true);
-  draw(t.getContext() as CanvasRenderingContext2D);
-  t.update();
-  t.wrapU = t.wrapV = Texture.WRAP_ADDRESSMODE;
-  t.anisotropicFilteringLevel = 8;
-  return t;
 }
 
 /** Build the AGENT under `root`, which stands at ground-floor height. */
@@ -509,21 +435,7 @@ export function buildAgent(scene: Scene, id: string, root: TransformNode, ground
       return m;
     },
   };
-  const made = new Map<string, PBRMaterial | StandardMaterial>(), out: Mesh[] = [];
-  for (const [key, g] of agentGeometry(ground, winter)) {
-    const [mat, reach] = key.split(":") as [AgentMaterial, "near" | "far"];
-    const m = new Mesh(`${id}-${mat}-${reach}`, scene), v = new VertexData();
-    Object.assign(v, g);
-    v.applyToMesh(m);
-    m.parent = root;
-    if (mat === "hull") {
-      m.isVisible = false;
-      m.checkCollisions = true;
-    } else {
-      m.material = made.get(mat) ?? made.set(mat, make[mat]()).get(mat)!;
-      if (reach === "near") m.addLODLevel(45, null); // furniture behind frosted walls: only from close by
-    }
-    out.push(m);
-  }
-  return out;
+  const made = new Map<string, PBRMaterial | StandardMaterial>();
+  // The furniture stands behind frosted walls: only drawn from close by.
+  return meshes(scene, id, root, agentGeometry(ground, winter), (mat) => made.get(mat) ?? made.set(mat, make[mat as Exclude<AgentMaterial, "hull">]()).get(mat)!);
 }

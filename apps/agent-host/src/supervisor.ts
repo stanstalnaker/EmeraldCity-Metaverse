@@ -4,7 +4,8 @@
  *
  * - a new one gets a session token for its own sub-profile, its saved memories, and a runtime;
  * - a running one picks up brief changes (goals, rules, what it may share…);
- * - one that's gone (switched off, suspended, sold to someone else) is stopped.
+ * - one that's gone (switched off, suspended) is stopped;
+ * - one with a new owner starts afresh for them: nothing the last owner told it goes along.
  *
  * Owner messages ("tell Nova …") are collected every `inboxMs`; session tokens are renewed well
  * before they expire. Reports, memories and leads go back to HubID and, when the owner's Telegram is
@@ -89,8 +90,10 @@ export class Supervisor {
       const wanted = new Map(list.filter((r) => r.brief?.in_city !== false && r.owner?.id).map((r) => [r.agent_id, r]));
 
       for (const [id, rt] of [...this.o.runtimes]) {
-        if (wanted.has(id) || !this.records.has(id)) continue; // agents not from HubID (agents.json) stay
-        rt.log("travelled", "Called home by its owner");
+        if (!this.records.has(id)) continue; // agents not from HubID (agents.json) stay
+        const now = wanted.get(id);
+        if (now && now.owner.id === rt.def.ownerHubId) continue;
+        rt.log("travelled", now ? "Has a new owner" : "Called home by its owner");
         rt.stop();
         this.o.runtimes.delete(id);
         this.records.delete(id);

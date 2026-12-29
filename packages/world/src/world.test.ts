@@ -36,6 +36,16 @@ describe("Emerald City manifest (imported from the legacy scene)", () => {
     expect(w.screens.some((s) => s.content.kind === "link" && s.content.url.includes("live.hubculture.city"))).toBe(true);
   });
 
+  it("stands the high-rise on the ground, and keeps every lift stop inside its building", () => {
+    // The file's root sits at (464.1, 5700.8, 953.9); placed, it must be back at (1590, 130.5, -92).
+    const t = w.models.find((m) => m.id === "high3")!.transform!, c = Math.cos(t.rotationY), s = Math.sin(t.rotationY);
+    expect(t.position.x + t.scale * (464.0981 * c + 953.9377 * s)).toBeCloseTo(1590, 0);
+    expect(Math.abs(t.position.y + t.scale * 5700.8325 - 130.5)).toBeLessThan(1);
+    expect(t.position.z + t.scale * (-464.0981 * s + 953.9377 * c)).toBeCloseTo(-92, 0);
+    // The University's upper stops are all on its own roof ring; the 2017 data had one with its z sign flipped.
+    for (const u of w.teleports.filter((x) => /^up[a-h]1?_button$/.test(x.id))) expect(u.position.z).toBeLessThan(-700);
+  });
+
   it("streams models by distance from the viewer", () => {
     const atCognizant = modelsInRange(w, { x: 1042, y: 3, z: -85 }).map((m) => m.id);
     expect(atCognizant).toContain("terrain");
@@ -97,5 +107,17 @@ describe("glass villa addresses", () => {
     const a = villaAddresses(w);
     expect(a.get("villa-1")).toBe("001 Villa Way");
     expect(a.get("villa-8")).toBe("008 Villa Way");
+  });
+
+  it("stands every villa on the lawn, facing the street, clear of its neighbours", () => {
+    const [ax, az] = [-833, -481], l = Math.hypot(738, 427), across = [427 / l, -738 / l] as const; // Villa Way's middle line
+    for (const v of w.villas!) {
+      expect(v.position[1]).toBe(0); // the city's ground
+      const off = (v.position[0] - ax) * across[0] + (v.position[2] - az) * across[1];
+      expect(Math.abs(off)).toBeGreaterThan(40);
+      expect(Math.abs(off)).toBeLessThan(50);
+      expect((Math.sin(v.rotationY) * across[0] + Math.cos(v.rotationY) * across[1]) * Math.sign(off)).toBeCloseTo(-1, 2);
+      for (const o of w.villas!) if (o !== v) expect(Math.hypot(o.position[0] - v.position[0], o.position[2] - v.position[2])).toBeGreaterThan(60);
+    }
   });
 });

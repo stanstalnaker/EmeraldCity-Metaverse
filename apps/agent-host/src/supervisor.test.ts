@@ -70,6 +70,18 @@ describe("agent-host supervisor (agents from HubID)", () => {
     expect(runtimes.has(5)).toBe(false);
   });
 
+  it("starts afresh for a new owner, so the old one can't steer it and nothing they said goes along", async () => {
+    const { host, runtimes, sup } = setup();
+    host.list = [rec(5, "Nova", { about_owner: "Private" })];
+    await sup.sync();
+    const old = runtimes.get(5) as AgentRuntime & { calls: string[] };
+    host.list = [{ ...rec(5, "Nova"), owner: { id: 42, name: "New" } }];
+    await sup.sync();
+    expect(old.calls).toContain("stop");
+    expect(runtimes.get(5)).not.toBe(old);
+    expect(runtimes.get(5)!.def).toMatchObject({ ownerHubId: 42, aboutOwner: "" });
+  });
+
   it("leaves agents that didn't come from HubID alone", async () => {
     const { runtimes, sup } = setup();
     const file = stub({ hubId: 77, name: "File agent", island: "emerald-city" } as AgentDef);
