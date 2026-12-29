@@ -26,10 +26,12 @@ import {
   StandardMaterial,
   Vector3,
   type AbstractMesh,
+  type BaseTexture,
   type Camera,
   type Light,
   type Material,
 } from "./babylon";
+import { glassAtNight, isOpenWater } from "./after-dark";
 import { SkyMaterial } from "@babylonjs/materials/sky";
 
 export interface Realism {
@@ -173,7 +175,7 @@ export function setupRealism(scene: Scene, camera: Camera, engineKind: "webgpu" 
     return nightDome;
   };
   // Windows and glass light up at night.
-  const glass = new Map<{ emissiveColor: Color3 }, Color3>(); // material → its own emissive colour
+  const glass = new Map<PBRMaterial | PBRMetallicRoughnessMaterial, Color3>(); // material → its own emissive colour
   // Legacy models bring their own lights (default hemispherics, a sun, a spot) that light the city
   // whatever the hour: they follow the time of day too.
   const strays = new Map<Light, number>(); // light → its own intensity
@@ -189,16 +191,39 @@ export function setupRealism(scene: Scene, camera: Camera, engineKind: "webgpu" 
   const nightLit = new Map<PBRMaterial, Color3>(); // material → its glow after dark
   let glowLevel = 0; // 0 by day, a little at golden hour, 1 at night
   const lightNight = (m: PBRMaterial) => m.emissiveColor.copyFrom(nightLit.get(m)!).scaleInPlace(glowLevel);
-  const foliage = new Map<StandardMaterial, Color3>();
+  // Billboard trees: their colour and, separately, how strongly their picture shines by itself. A standard
+  // material adds the two together, so tinting only the colour leaves the trees bright at night.
+  const foliage = new Map<StandardMaterial, { color: Color3; shine: number }>();
   let foliageTint = Color3.White();
-  const tintFoliage = (m: StandardMaterial) => m.emissiveColor.copyFrom(foliage.get(m)!).multiplyInPlace(foliageTint);
+  const tintFoliage = (m: StandardMaterial) => {
+    const own = foliage.get(m)!;
+    m.emissiveColor.copyFrom(own.color).multiplyInPlace(foliageTint);
+    if (m.emissiveTexture) m.emissiveTexture.level = own.shine * foliageTint.g;
+  };
+  const shines = new Map<BaseTexture, number>(); // a picture can be shared: remember its own strength once
+  const adoptFoliage = (m: StandardMaterial) => {
+    const t = m.emissiveTexture;
+    if (t && !shines.has(t)) shines.set(t, t.level);
+    foliage.set(m, { color: m.emissiveColor.clone(), shine: t ? shines.get(t)! : 0 });
+    tintFoliage(m);
+  };
+  // The same trees in the compressed models arrive as unlit PBR: there both colours multiply their picture.
+  const litTrees = new Map<PBRMaterial, { albedo: Color3; glow: Color3 }>();
+  const tintTree = (m: PBRMaterial) => {
+    const own = litTrees.get(m)!;
+    m.albedoColor.copyFrom(own.albedo).multiplyInPlace(foliageTint);
+    m.emissiveColor.copyFrom(own.glow).multiplyInPlace(foliageTint);
+  };
+  // The lake and its channel are pale blue all over: by moonlight they go dark like the sea.
+  const waters = new Map<PBRMetallicRoughnessMaterial, Color3>();
+  const lightWater = (m: PBRMetallicRoughnessMaterial) => m.baseColor.copyFrom(waters.get(m)!).scaleInPlace(isNight ? 0.14 : 1);
   // The legacy lawns carry a built-in green glow; by moonlight it must mostly go.
   const lawns = new Map<PBRMaterial, Color3>();
   let isNight = false;
-  const lightWindows = (m: { emissiveColor: Color3 }) => {
+  const lightWindows = (m: PBRMaterial | PBRMetallicRoughnessMaterial) => {
     const own = glass.get(m)!;
-    if (isNight) m.emissiveColor.set(Math.max(own.r, NIGHT_WINDOW.r), Math.max(own.g, NIGHT_WINDOW.g), Math.max(own.b, NIGHT_WINDOW.b));
-    else m.emissiveColor.copyFrom(own);
+    const lit = isNight ? glassAtNight(own, m instanceof PBRMaterial ? m.albedoColor : m.baseColor) : own;
+    m.emissiveColor.set(lit.r, lit.g, lit.b);
   };
   // The day the world was set up with (main.ts tunes it per world), captured on the first change.
   let base: { sun: number; fill: number; env: number; fog: Color3; fogDensity: number; sunColor: Color3; fillColor: Color3; ground: Color3 } | null = null;
@@ -258,6 +283,10 @@ export function setupRealism(scene: Scene, camera: Camera, engineKind: "webgpu" 
         glass.set(m, m.emissiveColor.clone());
         lightWindows(m);
       }
+      if (m.unlit && TREE.test(m.name)) {
+        litTrees.set(m, { albedo: m.albedoColor.clone(), glow: m.emissiveColor.clone() });
+        tintTree(m);
+      }
       // Generated materials ask to light up after dark (the Davos town's windows and street lamps).
       const ng = m.metadata?.nightGlow as [number, number, number] | undefined;
       if (ng) {
@@ -291,6 +320,10 @@ export function setupRealism(scene: Scene, camera: Camera, engineKind: "webgpu" 
       } else if (!m.baseTexture) {
         m.baseColor = realisticAlbedo(m.baseColor);
       }
+      if (isOpenWater(m.name)) {
+        waters.set(m, m.baseColor.clone());
+        lightWater(m);
+      }
       upgraded.set(m, m);
       return m;
     }
@@ -307,9 +340,8 @@ export function setupRealism(scene: Scene, camera: Camera, engineKind: "webgpu" 
     // Unlit on purpose (portals, labels, signs, screens): leave as authored.
     if (m.disableLighting) {
       // Except the billboard trees: unlit, they would glow at night. They take the hour's tint instead.
-      if (/tree|palm|bush|plant/i.test(m.name) && !foliage.has(m)) {
-        foliage.set(m, m.emissiveColor.clone());
-        tintFoliage(m);
+      if (TREE.test(m.name) && !foliage.has(m)) {
+        adoptFoliage(m);
       }
       return m;
     }
@@ -448,6 +480,8 @@ export function setupRealism(scene: Scene, camera: Camera, engineKind: "webgpu" 
       for (const m of nightLit.keys()) lightNight(m);
       foliageTint = mood === "night" ? new Color3(0.13, 0.17, 0.2) : mood === "golden" ? new Color3(0.95, 0.8, 0.62) : Color3.White();
       for (const m of foliage.keys()) tintFoliage(m);
+      for (const m of litTrees.keys()) tintTree(m);
+      for (const m of waters.keys()) lightWater(m);
       strayScale = mood === "night" ? 0.08 : mood === "golden" ? 0.7 : 1;
       for (const [l, own] of strays) l.intensity = own * strayScale;
       for (const [m, own] of lawns) m.emissiveColor.copyFrom(own).scaleInPlace(isNight ? 0.12 : 1);
@@ -468,8 +502,8 @@ export function setupRealism(scene: Scene, camera: Camera, engineKind: "webgpu" 
   };
 }
 
-/** Warm interiors seen through glass at night. */
-const NIGHT_WINDOW = new Color3(0.5, 0.38, 0.22);
+/** Materials of the billboard trees and plants. */
+const TREE = /tree|palm|bush|plant/i;
 
 /** Equirectangular night sky: deep blue zenith, teal-emerald horizon, aurora bands and stars. */
 function nightSkyTexture(scene: Scene): DynamicTexture {
