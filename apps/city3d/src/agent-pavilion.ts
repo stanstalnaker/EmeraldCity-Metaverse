@@ -9,7 +9,7 @@
  * x is east, z north, y up from the ground floor (0); angles are degrees from east, turning to north.
  * What you see is gathered into one mesh per material; what you bump into is one unseen, simpler mesh.
  */
-import { Color3, PBRMaterial, StandardMaterial, type Mesh, type Scene, type Texture, type TransformNode } from "@babylonjs/core";
+import { Color3, PBRMaterial, StandardMaterial, type Mesh, type Scene, type Texture, type TransformNode } from "./babylon";
 import { at, Kit, meshes, picture, round, sector, type V3, type XZ } from "./kit";
 
 export type AgentMaterial =

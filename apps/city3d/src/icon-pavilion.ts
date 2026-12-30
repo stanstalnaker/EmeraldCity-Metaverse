@@ -10,7 +10,7 @@
  *
  * The door is at 90° (+z); y is up from the ground floor. What you bump into is one unseen, simpler mesh.
  */
-import { Color3, PBRMaterial, StandardMaterial, type DynamicTexture, type Mesh, type Scene, type Texture, type TransformNode } from "@babylonjs/core";
+import { Color3, PBRMaterial, StandardMaterial, type DynamicTexture, type Mesh, type Scene, type Texture, type TransformNode } from "./babylon";
 import { drawSlide, LED_SIZE, medallion } from "./icon-screen";
 import { at, Kit, meshes, pane, picture, pill, round, sector, type V3, type XZ } from "./kit";
 

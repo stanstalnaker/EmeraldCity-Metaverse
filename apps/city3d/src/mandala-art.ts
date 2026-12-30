@@ -1,4 +1,4 @@
-import { Color3, DynamicTexture, type Scene } from "@babylonjs/core";
+import { Color3, DynamicTexture, type Scene } from "./babylon";
 import type { SigilParams } from "@emerald-city/core";
 
 /**

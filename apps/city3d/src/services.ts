@@ -99,6 +99,36 @@ export const AGENT_LAUNCH_URL = "https://hubculture.city/my-agents#launch";
 export const MY_AGENTS_URL = "https://hubculture.city/my-agents";
 
 /** The member API on the beta gate. */
+/** HubID gives at most this many friends at a time, in order of name. */
+const FRIENDS_PAGE = 250;
+
+const plain = (t: string) => t.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
+
+/** Whether a name has every word typed, whatever their order, capitals or accents. */
+export function matchesName(name: string, typed: string) {
+  const n = plain(name);
+  return plain(typed).split(/\s+/).every((w) => n.includes(w));
+}
+
+/**
+ * Looks friends up by name. Gives null when a newer search has begun: a long list can arrive after the
+ * answer to what was typed since, and must not replace it.
+ */
+export function friendFinder(ask: (name?: string) => Promise<{ items: Friend[] }>) {
+  let latest = 0;
+  return async (typed: string): Promise<Friend[] | null> => {
+    const mine = ++latest;
+    const name = typed.trim();
+    try {
+      const { items } = await ask(name.length >= 2 ? name : undefined);
+      return mine === latest ? items : null;
+    } catch (err) {
+      if (mine !== latest) return null;
+      throw err;
+    }
+  };
+}
+
 export class MemberApi {
   /**
    * `base` is the member API root: the beta gate's `${gate}/_gate/api`, or on the live site
@@ -205,13 +235,24 @@ export function setupServices(o: {
 }) {
   let me: Me | null = null;
   let friends: Friend[] = [];
+  let friendsNote = "";
   let tab: "here" | "friends" | "agents" = "here";
   let agents: MyAgents | null = null;
   let sendTo: { id: number; name: string } | null = null;
   /** The agent whose brief is open, and what HubID last said about it. */
   let briefOpen: number | null = null;
   let briefData: { brief: AgentBrief; notes: AgentNote[] } | null = null;
-  let briefMsg: { text: string; ok: boolean } | null = null;
+  /** `at` is the button the message belongs to: it shows right beside it, where the owner is looking. */
+  let briefMsg: { text: string; ok: boolean; at: "tell" | "save" } | null = null;
+  const briefStatus = (at: "tell" | "save") =>
+    `<p class="${briefMsg?.at === at ? (briefMsg.ok ? "ok" : "err") : ""} small" data-status="${at}" role="status">${briefMsg?.at === at ? esc(briefMsg.text) : ""}</p>`;
+  /** Says how a save or message is going without redrawing the form, so nothing typed is ever lost. */
+  const sayInForm = (form: HTMLFormElement, at: "tell" | "save", text: string, state: "" | "ok" | "err") => {
+    const p = form.querySelector<HTMLElement>(`[data-status="${at}"]`)!;
+    p.textContent = text;
+    p.className = `${state} small`;
+    p.scrollIntoView({ block: "nearest" });
+  };
   const open = new Set<Panel>();
 
   // The list refreshes while it is open. Rows keep their places (nearest first when it opened, newcomers
@@ -234,7 +275,7 @@ export function setupServices(o: {
     if (want) open.add(p);
     if (want && p === "people") renderPeople();
     if (want && (p === "wallet" || p === "profile")) void loadMe();
-    if (want && p === "people" && tab === "friends" && !friends.length) void loadFriends();
+    if (want && p === "people" && tab === "friends") void loadFriends();
   };
   for (const p of ["people", "wallet", "profile"] as Panel[]) {
     $(`${p}-panel`).addEventListener("pointerdown", (e) => e.stopPropagation());
@@ -289,25 +330,33 @@ export function setupServices(o: {
     tab = b.dataset.tab as typeof tab;
     rowOrder = [];
     renderPeople();
-    if (tab === "friends" && !friends.length) void loadFriends();
+    if (tab === "friends") void loadFriends();
     if (tab === "agents" && !agents) void loadAgents();
   });
   let searchTimer = 0;
-  $<HTMLInputElement>("people-search").addEventListener("input", (e) => {
+  $<HTMLInputElement>("people-search").addEventListener("input", () => {
     clearTimeout(searchTimer);
-    const q = (e.target as HTMLInputElement).value;
-    searchTimer = window.setTimeout(() => (tab === "friends" ? void loadFriends(q) : renderPeople()), 250);
+    if (tab === "friends") renderPeople(); // those already here, at once
+    searchTimer = window.setTimeout(() => (tab === "friends" ? void loadFriends() : renderPeople()), 250);
   });
   $<HTMLInputElement>("people-search").addEventListener("keydown", (e) => e.stopPropagation());
 
-  async function loadFriends(q?: string) {
-    $("people-list").innerHTML = `<p class="muted">Loading your friends…</p>`;
+  const findFriends = friendFinder((name) => o.api.friends(name));
+  /** The friends for what is in the search box now. */
+  async function loadFriends() {
+    friendsNote = "Loading your friends…";
+    renderPeople();
+    let note: string;
     try {
-      friends = (await o.api.friends(q && q.trim().length >= 2 ? q : undefined)).items;
-      renderPeople();
+      const found = await findFriends($<HTMLInputElement>("people-search").value);
+      if (!found) return; // a newer search is on its way
+      friends = found;
+      note = "";
     } catch (err) {
-      $("people-list").innerHTML = `<p class="muted">${esc(err instanceof Error ? err.message : String(err))}</p>`;
+      note = err instanceof Error ? err.message : String(err);
     }
+    friendsNote = note;
+    renderPeople();
   }
 
   async function loadAgents() {
@@ -339,7 +388,7 @@ export function setupServices(o: {
       ${agents?.notReady?.length ? `<p class="muted small">HubID is still setting up ${esc(agents.notReady.map((a) => a.name).join(", "))}.</p>` : ""}
       ${mine.length ? `<a class="btn wide" href="${MY_AGENTS_URL}" target="_blank" rel="noopener">Manage my agents ↗</a>` : ""}
       <a class="btn primary wide" href="${esc(launch)}" target="_blank" rel="noopener">Launch an agent ↗</a>
-      <p class="muted small">Agents are HubID sub-profiles you own, run by Zeke. Open one to tell it about you and what you want; it goes into the city, meets people and other agents, and reports back. Also on hubculture.city and in Telegram with /agent.</p>`;
+      <p class="muted small">Agents are HubID sub-profiles you own, run by Zeke. Open one to tell it about you and what you want; it goes into the city, meets people and other agents, and reports back. Also on hubculture.com (home and Knowledge), on hubculture.city and in Telegram with /agent.</p>`;
   }
 
   /** The owner's controls for one agent: tell it something, its brief, and what it reported. */
@@ -349,13 +398,14 @@ export function setupServices(o: {
     const notes = briefData.notes.filter((n) => n.kind !== "owner").slice(0, 8);
     return `<form class="brief" data-agent="${a.id}">
       <label class="tell">Tell ${esc(a.name)}<span class="row"><input name="tell" maxlength="2000" placeholder="e.g. Find me a table at the Nightclub on Friday"><button class="btn mini" data-act="tell" type="button">Send</button></span></label>
-      ${briefMsg ? `<p class="${briefMsg.ok ? "ok" : "err"} small">${esc(briefMsg.text)}</p>` : ""}
+      ${briefStatus("tell")}
       <label class="check"><input type="checkbox" name="in_city"${b.in_city ? " checked" : ""}> In the city: it walks, talks and works for you there</label>
       <label>Starts in <select name="island">${WORLDS.map(([v, l]) => `<option value="${v}"${b.island === v ? " selected" : ""}>${l}</option>`).join("")}</select></label>
       ${BRIEF_FIELDS.map(([k, label, max, help]) => `<label>${esc(label)} <small class="muted">${esc(help)}</small>
         <textarea name="${k}" maxlength="${max}" rows="${max > 1000 ? 3 : 2}">${esc(String(b[k] ?? ""))}</textarea></label>`).join("")}
       <label>Daily thinking (tokens) <input name="tokens_per_day" type="number" min="1000" max="2000000" step="1000" value="${b.tokens_per_day}"></label>
       <button class="btn primary wide" data-act="save-brief" type="button">Save brief</button>
+      ${briefStatus("save")}
       <div class="kicker">What ${esc(a.name)} reported</div>
       ${notes.length ? notes.map((n) => `<p class="note ${n.kind}"><i>${n.kind === "lead" ? "Lead" : n.kind === "memory" ? "Remembers" : "Report"}</i> ${esc(n.text)}</p>`).join("") : `<p class="muted small">Nothing yet. Reports and leads also go to your Telegram when it's linked.</p>`}
     </form>`;
@@ -373,7 +423,7 @@ export function setupServices(o: {
     try {
       briefData = await o.api.agentBrief(id);
     } catch (err) {
-      briefMsg = { text: err instanceof Error ? err.message : String(err), ok: false };
+      briefMsg = { text: err instanceof Error ? err.message : String(err), ok: false, at: "tell" };
     }
     if (briefOpen === id) renderPeople();
   }
@@ -382,29 +432,37 @@ export function setupServices(o: {
     const f = new FormData(form);
     const fields: Partial<AgentBrief> = { in_city: f.get("in_city") === "on", island: String(f.get("island") ?? "emerald-city"), tokens_per_day: Math.round(Number(f.get("tokens_per_day")) || 50000) };
     for (const [k] of BRIEF_FIELDS) (fields as Record<string, unknown>)[k] = String(f.get(k) ?? "");
+    const button = form.querySelector<HTMLButtonElement>("[data-act=save-brief]")!;
+    button.disabled = true;
+    sayInForm(form, "save", "Saving…", "");
     try {
-      briefData = await o.api.saveAgentBrief(id, fields);
-      briefMsg = { text: fields.in_city ? "Saved. It'll be in the city within a minute." : "Saved.", ok: true };
+      const saved = await o.api.saveAgentBrief(id, fields);
+      const where = WORLDS.find(([v]) => v === saved.brief.island)?.[1] ?? "the city";
+      const text = saved.brief.in_city ? `Saved. ${saved.brief.name || "It"} will be in ${where} within a minute.` : "Saved. It's at home: tick “In the city” to put it to work.";
       const mine = agents?.items.find((x) => x.id === id);
-      if (mine) Object.assign(mine, { inCity: !!fields.in_city, island: fields.island });
+      if (mine) Object.assign(mine, { inCity: saved.brief.in_city, island: saved.brief.island });
+      if (briefOpen === id) briefData = saved;
+      sayInForm(form, "save", text, "ok");
+      const note = form.closest(".brief")?.previousElementSibling?.querySelector(".who small");
+      if (note && mine) note.innerHTML = `<i class="ai">AI</i> ${esc(agentWhere(mine, o.here().some((p) => p.hubId === id), o.world).note)}`;
     } catch (err) {
-      briefMsg = { text: err instanceof Error ? err.message : String(err), ok: false };
+      sayInForm(form, "save", `Not saved: ${err instanceof Error ? err.message : String(err)} Your text is still here.`, "err");
     }
-    renderPeople();
+    button.disabled = false;
   }
 
   async function tell(form: HTMLFormElement, id: number) {
     const input = form.querySelector<HTMLInputElement>("input[name=tell]")!;
     const text = input.value.trim();
     if (!text) return input.focus();
+    sayInForm(form, "tell", "Sending…", "");
     try {
       await o.api.tellAgent(id, text);
-      briefMsg = { text: briefData?.brief.in_city ? "Sent. It'll act on it shortly." : "Sent. It'll read it when it's next in the city.", ok: true };
       input.value = "";
+      sayInForm(form, "tell", briefData?.brief.in_city ? "Sent. It'll act on it shortly." : "Sent. It'll read it when it's next in the city.", "ok");
     } catch (err) {
-      briefMsg = { text: err instanceof Error ? err.message : String(err), ok: false };
+      sayInForm(form, "tell", err instanceof Error ? err.message : String(err), "err");
     }
-    renderPeople();
   }
 
   function renderPeople() {
@@ -421,9 +479,11 @@ export function setupServices(o: {
     } else if (tab === "agents") {
       rows = agentRows(here, q);
     } else {
-      rows = friends.length
-        ? friends.map((f) => personRow(f.id, f.name, "human", hereIds.has(f.id) ? "Here now" : "", hereIds.has(f.id), f.picture)).join("")
-        : `<p class="muted">No friends to show yet.</p>`;
+      const list = friends.filter((f) => matchesName(f.name, q));
+      rows = list.length
+        ? list.map((f) => personRow(f.id, f.name, "human", hereIds.has(f.id) ? "Here now" : "", hereIds.has(f.id), f.picture)).join("")
+        : `<p class="muted">${esc(friendsNote || (q ? "None of your friends match." : "No friends to show yet."))}</p>`;
+      if (!q && friends.length >= FRIENDS_PAGE) rows += `<p class="muted">These are the first ${FRIENDS_PAGE}. Search by name for anyone else.</p>`;
     }
     setCount(here.length);
     $("people-list").innerHTML = rows;
@@ -441,6 +501,11 @@ export function setupServices(o: {
     </div>`;
   }
 
+  // A picture that can't be loaded gives way to the initials.
+  $("people-list").addEventListener("error", (e) => {
+    const img = e.target as HTMLElement;
+    if (img instanceof HTMLImageElement && img.closest(".avatar")) img.replaceWith(initials(img.closest<HTMLElement>(".person")?.dataset.name ?? ""));
+  }, true);
   // Typing in the brief mustn't walk the avatar.
   $("people-list").addEventListener("keydown", (e) => {
     if ((e.target as HTMLElement).closest(".brief")) e.stopPropagation();

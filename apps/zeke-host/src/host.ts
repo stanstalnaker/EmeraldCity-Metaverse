@@ -125,7 +125,7 @@ export function startZekeHost(o: ZekeHostOptions): { stop: () => void } {
 
   agent.onRequest(async (from: Actor, body: AgentRequestBody): Promise<AgentReplyBody> => {
     // Asked from the world (the Ask Zeke box): go to them while answering, however far away they are.
-    if (from.kind === "human" && body.room) o.rounds?.attend(body.room, from.hubId, { maxDistance: Infinity });
+    if (from.kind === "human" && body.room) o.rounds?.attend(body.room, from.hubId, { maxDistance: Infinity, spoken: true });
     let text: string;
     try {
       text = await askZeke(from, body.text, body.room, body.intent);
@@ -134,6 +134,19 @@ export function startZekeHost(o: ZekeHostOptions): { stop: () => void } {
     }
     return text ? { text } : { text: "I don't have an answer for that yet.", declined: true };
   });
+
+  /** The last person he answered in a room, until somebody speaks again. */
+  const talking = new Map<string, { hubId: number; at: number }>();
+  /**
+   * Whether a remark carries on the conversation he is in, so his name needn't be said each time: he has
+   * just answered this person, is standing with them, nobody else spoke since, and they name nobody else.
+   */
+  const followsUp = (room: string, from: Actor, text: string): boolean => {
+    const last = talking.get(room);
+    if (!last || last.hubId !== from.hubId || now() - last.at > 90_000 || !o.rounds?.isWith(room, from.hubId)) return false;
+    const words = text.toLowerCase().split(/[^\p{L}\p{N}]+/u);
+    return !agent.membersOf(room).some((m) => m.hubId !== from.hubId && !/zeke/i.test(m.displayName) && words.includes(m.displayName.toLowerCase().split(/\s+/)[0]!));
+  };
 
   const onReady = () => o.rooms.forEach((r) => agent.join(r));
   const onJoined = async (room: string, who: Actor) => {
@@ -155,11 +168,18 @@ export function startZekeHost(o: ZekeHostOptions): { stop: () => void } {
   };
   const onSaid = async (room: string, from: Actor | undefined, text: string) => {
     // Only people, and only when addressed, so agents can't loop Zeke through room chat.
-    if (!from || from.kind !== "human" || !/\bzeke\b/i.test(text)) return;
-    o.rounds?.attend(room, from.hubId, { maxDistance: Infinity });
+    if (!from || from.kind !== "human") return;
+    o.rounds?.heard(room, from.hubId);
+    const goesOn = followsUp(room, from, text);
+    talking.delete(room); // whoever speaks next, the last exchange is over
+    if (!goesOn && !/\bzeke\b/i.test(text)) return;
+    o.rounds?.attend(room, from.hubId, { maxDistance: Infinity, spoken: true });
     try {
       const reply = await askZeke(from, text, room);
-      if (reply) agent.say(room, reply);
+      if (reply) {
+        agent.say(room, reply);
+        talking.set(room, { hubId: from.hubId, at: now() });
+      }
     } catch {
       agent.say(room, sorry(from));
     }

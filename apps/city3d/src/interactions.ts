@@ -14,8 +14,7 @@ import {
   Vector3,
   type AbstractMesh,
   type UniversalCamera,
-} from "@babylonjs/core";
-import "@babylonjs/core/Audio/audioSceneComponent";
+} from "./babylon";
 import type { WorldManifest } from "@emerald-city/world";
 
 /**

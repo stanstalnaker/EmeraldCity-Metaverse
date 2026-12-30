@@ -7,7 +7,7 @@
  * ?off=ssao,shadows,detail  switch individual effects off (debugging) · ?fly&pos=x,y,z&yaw=&pitch=  camera
  * ?mood=auto|day|golden|night  time of day (T cycles; auto follows local time) · ?intro  replay the arrival flight · ?skip_intro  skip it
  */
-import { Ray, Scene, Tools, UniversalCamera, Vector3, type AbstractMesh } from "@babylonjs/core";
+import { Ray, Scene, Tools, UniversalCamera, Vector3, type AbstractMesh } from "./babylon";
 import type { Portal, ScreenContent, TeleportDestination, Venue, WorldManifest } from "@emerald-city/world";
 import { spawnFor } from "@emerald-city/world";
 import davosHeights from "@emerald-city/world/data/davos.r16?url";
@@ -23,7 +23,7 @@ import { buildTiles, type TileMeshes } from "./tiles";
 import { Plants, type Plant, type PlantKind } from "./plants";
 import { buildPavilions, iconInside } from "./pavilions";
 import { buildVillas, villaFront } from "./villas";
-import { buildLandscape } from "./landscape";
+import { buildLandscape, furnish, furnished } from "./landscape";
 import { People } from "./people";
 import { setupHelloHall } from "./hello";
 import { groundAt } from "./hello/shape";
@@ -31,8 +31,10 @@ import { chooseQuality, keepSharp, runBenchmark, startPerfOverlay } from "./perf
 import { chatChannel, chatLine, openChat, setupChat } from "./chat";
 import { setupPhone } from "./phone";
 import { setupTouchLook } from "./look";
+import { buildSquareScreen, LiveScreens } from "./live-screens";
+import { setupAgentBoard } from "./agent-board";
+import { ScreenFeeds } from "./screen-feeds";
 import { Screens } from "./screens";
-import { loadSplats } from "./splats";
 import { setupInteractions } from "./interactions";
 import { MAP_STOPS, setupHud } from "./hud";
 import { setupMap, type MapMarker } from "./map";
@@ -157,6 +159,9 @@ async function main() {
   let mapTown: OsmTown | null = null;
   // The Hello World conference hall, among its palms.
   const halls = legacyLook ? [] : (world.halls ?? []).map((h) => setupHelloHall(scene, camera, h, (m) => look.adopt(m), q.quality === "low" ? 85 : q.quality === "medium" ? 150 : 220));
+  const siteUrl = (import.meta.env.VITE_SITE_URL as string | undefined) ?? "https://beta.hubculture.city";
+  const agentBoard = !legacyLook && world.agentBoard ? setupAgentBoard(scene, camera, world.agentBoard, siteUrl) : null;
+  if (agentBoard) look.adopt(agentBoard.meshes);
   // Landscape worlds (Davos, Bermuda): terrain, forest, water, imported shapes and models, portals.
   const landscape = world.terrain || world.primitives?.length || world.portals?.length || world.generated?.length
     ? await buildLandscape(scene, params.has("lite") ? { ...world, trees: undefined, meshes: [] } : world, WORLDS[worldSlug]!.heights ?? null, unityBase, WORLDS[worldSlug]!.tiles ?? null)
@@ -164,11 +169,23 @@ async function main() {
   // Ground, houses and plants arrive around the viewer: how far depends on the device.
   let town: Town | null = null, groundTiles: TileMeshes | null = null, plants: Plants | null = null;
   const reach = q.quality === "low" ? { ground: 0.6, near: 380, far: 2600, tree: 85, trees: 750 } : q.quality === "medium" ? { ground: 1, near: 700, far: 6000, tree: 150, trees: 1300 } : { ground: 1.4, near: 1000, far: 12000, tree: 220, trees: 2000 };
+  // The imported house's furniture comes when somebody is near it, and never holds up the start.
+  const house = params.has("lite") ? null : furnished(world), HOUSE_NEAR = q.quality === "low" ? 25 : 120;
+  let furnishing = false;
+  const furnishNear = (x: number, z: number) => {
+    if (!house || !landscape || furnishing || Math.hypot(x - house.x, z - house.z) > house.r + HOUSE_NEAR) return;
+    furnishing = true;
+    void furnish(scene, world, unityBase).then((m) => {
+      landscape.meshes.push(...m);
+      look.adopt(m);
+    });
+  };
   /** Everything around a point, built now: before the first frame and before each arrival. */
   const readyAround = (x: number, z: number) => {
     groundTiles?.preload(x, z);
     town?.preload(x, z);
     plants?.update(x, z);
+    furnishNear(x, z);
   };
   if (landscape) {
     look.adopt(landscape.meshes);
@@ -201,7 +218,7 @@ async function main() {
     if (world.osm && townUrl && !params.has("notown")) {
       mapTown = (await (await fetch(townUrl)).json()) as OsmTown;
       town = buildTown(scene, mapTown, ground, {
-        style: tropical ? "tropical" : "alpine", winter, keepClear: [...(world.pavilions ?? []).filter((p) => p.kind === "agent").map((p): [number, number, number] => [p.position[0], p.position[2], 13.5]), ...floorSpots()], sea, tiles: landscape.tiles, plants, near: reach.near, far: reach.far, planting: tropical ? reach.trees : reach.near,
+        style: tropical ? "tropical" : "alpine", winter, keepClear: [...(world.pavilions ?? []).filter((p) => p.kind === "agent").map((p): [number, number, number] => [p.position[0], p.position[2], 13.5]), ...floorSpots(), ...squareSpots()], sea, tiles: landscape.tiles, plants, near: reach.near, far: reach.far, planting: tropical ? reach.trees : reach.near,
         venues: WORLDS[worldSlug]!.venues?.map((v) => (v.year < 2027 ? { ...v, name: `${v.name} (${v.year})` } : v)), adopt, release,
       });
       // The houses along the Promenade, as places to go.
@@ -215,6 +232,7 @@ async function main() {
     if (world.pavilions?.length) {
       const ground = (x: number, z: number) => landscape.surfaceAt(x, z) ?? landscape.groundAt(x, z) ?? 0;
       const pav = buildPavilions(scene, world.pavilions, ground, winter);
+      for (const s of world.liveScreens ?? []) if (s.position) pav.push(...buildSquareScreen(scene, s, world.pavilions, ground, winter));
       landscape.meshes.push(...pav);
       look.adopt(pav);
     }
@@ -234,6 +252,9 @@ async function main() {
   const cityApi = (import.meta.env.VITE_CITY_API as string | undefined) ?? null;
   const liveScreens = legacyLook ? null : new Screens(scene, camera, cityApi);
 
+  // The LED walls and the square's big screen, for live broadcasts (docs/SCREENS.md).
+  const stages = new LiveScreens(scene, world.liveScreens ?? []);
+
   // Screens: mesh name → what it shows.
   const screens = new Map(world.screens.map((s) => [s.mesh, s.content]));
   const wireScreens = (meshes: AbstractMesh[]) => {
@@ -245,6 +266,7 @@ async function main() {
     let tick = 0;
     scene.onBeforeRenderObservable.add(() => {
       const { x, z } = camera.position, slow = q.quality === "low" ? 3 : 6;
+      if (tick % 15 === 0) furnishNear(x, z);
       if (++tick % 3 === 0) groundTiles?.update(x, z, slow * 0.6);
       else if (tick % 3 === 1) town?.update(x, z, slow);
       else plants?.update(x, z);
@@ -363,11 +385,14 @@ async function main() {
       if (_evt.pointerType === "touch") onRelease(_evt, () => walkHere?.(_evt));
     };
     if (!pick?.hit || !pick.pickedMesh) return walk(); // floors aren't click targets, but can be walked to
+    const stage = pick.pickedMesh.metadata?.liveScreen as string | undefined, playing = stage ? stages.playing(stage) : null;
+    if (playing) return showLive(stages.list().find((s) => s.id === stage)!.label, playing);
     if (pick.pickedMesh.metadata?.iconGallery) return showIconGallery();
+    if (stage) return showLive(stages.list().find((s) => s.id === stage)!.label, null);
     const portalTo = pick.pickedMesh.metadata?.portal as string | undefined;
     const portal = landscape?.portals.find((p) => p.to === portalTo);
     if (portal) return travel(portal);
-    if (halls.some((h) => h.click(pick.pickedMesh!))) return;
+    if (halls.some((h) => h.click(pick.pickedMesh!)) || agentBoard?.click(pick.pickedMesh)) return;
     if (interactions.click(pick.pickedMesh, pick.pickedPoint)) return;
     const name = (pick.pickedMesh.metadata?.screenOf as string | undefined) ?? pick.pickedMesh.name;
     const content = screens.get(name);
@@ -513,12 +538,12 @@ async function main() {
     });
   } else document.getElementById("mood-seg")?.closest(".row")?.remove();
   // Local development: a handle for scripted checks (screenshots from set viewpoints).
-  if (import.meta.env.DEV) Object.assign(window, { __city: { scene, camera, goTo, people: () => people, ground: (x: number, z: number) => landscape?.surfaceAt(x, z) ?? 0, places: world.teleports } });
+  if (import.meta.env.DEV) Object.assign(window, { __city: { scene, camera, goTo, people: () => people, ground: (x: number, z: number) => landscape?.surfaceAt(x, z) ?? 0, places: world.teleports, stages } });
   // Services: People, Wallet (Ven), Profile, through the beta gate's member API.
   // On the live site (vr.hubculture.city) they come from hubculture.city/city/api instead (VITE_MEMBER_API).
   const gateUrl = (import.meta.env.VITE_GATE_URL as string | undefined) ?? null;
   const memberApi = (import.meta.env.VITE_MEMBER_API as string | undefined) ?? null;
-  const siteUrl = (import.meta.env.VITE_SITE_URL as string | undefined) ?? "https://beta.hubculture.city";
+  if (stages.list().length) new ScreenFeeds(stages, `${siteUrl}/city/api`); // what's on the live screens
   services = setupServices({
     api: MemberApi.from(memberApi, gateUrl),
     world: worldSlug,
@@ -649,9 +674,11 @@ async function main() {
   };
 
   // Headset support (WebXR) with the terrain as the teleport floor.
-  if (navigator.xr && !params.has("shot")) {
+  // Phones say they have it too (for cardboard viewers), but would only pay for loading it.
+  const phone = /iPhone|Android.*Mobile/.test(navigator.userAgent) && !/Oculus|Quest/.test(navigator.userAgent);
+  if (navigator.xr && !phone && !params.has("shot") && (await navigator.xr.isSessionSupported("immersive-vr").catch(() => false))) {
     try {
-      await scene.createDefaultXRExperienceAsync({ floorMeshes: terrainMeshes });
+      await (await import("./xr")).WebXRDefaultExperience.CreateAsync(scene, { floorMeshes: terrainMeshes });
     } catch (err) {
       console.warn("WebXR unavailable", err);
     }
@@ -674,10 +701,11 @@ async function main() {
   if (kill.has("pipe")) scene.postProcessRenderPipelineManager.supportedPipelines.forEach((pl) => scene.postProcessRenderPipelineManager.detachCamerasFromRenderPipeline(pl.name, camera));
   // Gaussian splats from the world, plus ?splat=<url> to try a capture in front of you.
   const trySplat = params.get("splat");
-  void loadSplats(scene, [
+  const splats = [
     ...(world.splats ?? []),
     ...(trySplat ? [{ url: trySplat, label: "Test capture", position: camera.position.add(camera.getDirection(Vector3.Forward()).scale(6)).asArray() as [number, number, number] }] : []),
-  ]).then((n) => look.adopt(n));
+  ];
+  if (splats.length) void import("./splats").then(({ loadSplats }) => loadSplats(scene, splats)).then((n) => look.adopt(n));
   intro.done();
   // Arrive the first time by air, in from the sea over the city (after the Bevy client).
   let seen = false;
@@ -855,6 +883,19 @@ function showScreen(mesh: string, c: ScreenContent) {
   panel.style.display = "flex";
 }
 
+/** A venue's screen, large and with sound. The same video goes on playing on the wall. */
+function showLive(label: string, video: HTMLVideoElement | null) {
+  $("screen-title").textContent = label;
+  $("screen-open").removeAttribute("href");
+  $("screen-body").innerHTML = video ? "" : `<div class="empty"><p>Nothing is live on this screen just now. Broadcasts from Hub Culture's Davos venues play here.</p></div>`;
+  $("screen").style.display = "flex";
+  if (!video) return;
+  video.controls = true;
+  $("screen-body").append(video);
+  video.muted = false;
+  void video.play().catch(() => {});
+}
+
 /** Photographs of the real ICON's interior (hubicon.co). They can't be WebGL textures (no CORS), but plain images show fine. */
 const ICON_PHOTOS = [2, 3, 4, 6, 7, 8, 9, 10, 11].map((n) => `https://hubicon.co/img/images/interior${n}.jpg`);
 
@@ -942,6 +983,11 @@ function floorSpots(): [number, number, number][] {
     for (let u = -w / 2; u <= w / 2; u += 3) for (let v = -d / 2; v <= d / 2; v += 3) out.push([p.position[0]! + u * c + v * s, p.position[2]! - u * s + v * c, 4]);
   }
   return out;
+}
+
+/** Open ground before a square's screen, where people stand to watch. */
+function squareSpots(): [number, number, number][] {
+  return (world.liveScreens ?? []).flatMap((s): [number, number, number][] => (s.position ? [0, 9, 18].map((d) => [s.position![0] + Math.sin(s.rotationY ?? 0) * d, s.position![2] + Math.cos(s.rotationY ?? 0) * d, 9]) : []));
 }
 
 /** Flower beds and shade around the Ariel Sands beach house, clear of the lawn, court and paths. */

@@ -40,7 +40,7 @@ describe("the Techlodge", () => {
     let tris = 0;
     for (const g of parts.values()) tris += g.indices.length / 3;
     expect(tris).toBeLessThan(5500);
-    expect(parts.size).toBeLessThan(16);
+    expect(parts.size).toBeLessThan(17); // the lodge's own screen is one
   });
 
   it("has the floor plan agents walk by: nowhere they may stand is inside a wall or the furniture", () => {

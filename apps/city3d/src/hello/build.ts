@@ -6,7 +6,7 @@
 import {
   Color3, Constants, Curve3, DynamicTexture, Matrix, Mesh, MeshBuilder, PBRMaterial, PointLight, RawTexture, Ray, StandardMaterial, Texture,
   TransformNode, Vector3, VertexBuffer, VertexData, type AbstractMesh, type Scene,
-} from "@babylonjs/core";
+} from "../babylon";
 import type { Hall } from "@emerald-city/world";
 import { FINS, FOOT, MINUTES, finPoint, finThickness, groundHeight, isStone, seat, spectrum, toWorld, type Vec3 } from "./shape";
 

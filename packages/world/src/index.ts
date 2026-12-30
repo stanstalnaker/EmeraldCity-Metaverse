@@ -259,9 +259,13 @@ export interface WorldManifest {
   /** Glass villas built in code (Emerald City's deluxe lots), replacing the 2017 type-4 houses. */
   villas?: { id: string; position: [number, number, number]; rotationY: number; pool: [number, number] }[];
   halls?: Hall[];
+  /** Where the agent board's screen stands, its picture facing local +z (apps/city3d/src/agent-board.ts). */
+  agentBoard?: { position: [number, number, number]; rotationY: number };
   landmarks?: Landmark[];
   /** Hub Culture pavilions (hubicon.co) standing in this world, by the address they're next to. */
   pavilions?: Pavilion[];
+  /** Screens for live broadcasts (docs/SCREENS.md). */
+  liveScreens?: LiveScreen[];
   models: WorldModel[];
   screens: WorldScreen[];
   zones: WorldZone[];
@@ -448,6 +452,19 @@ export interface Pavilion {
   rotationY: number;
   /** Plan length (along local x) and width (m). */
   size: [number, number];
+}
+
+/** A screen that broadcasts play on: a venue's own LED wall, or one standing in the open. */
+export interface LiveScreen {
+  id: string;
+  label: string;
+  /** The pavilion whose screen it is; without one it stands at `position`. */
+  pavilion?: string;
+  /** On the ground, its picture facing local +z. */
+  position?: [number, number, number];
+  rotationY?: number;
+  /** Width over height, when it isn't 16:9. */
+  shape?: number;
 }
 
 /** Emerald City's streets, one for each sixth of the city around the arrival plaza (from north, clockwise). */

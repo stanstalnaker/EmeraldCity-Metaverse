@@ -39,6 +39,10 @@ Click someone's avatar in `apps/city3d` for a card: **Message**, **Call** and **
 - Self-host later with the open-source `livekit-server` (Apache 2.0) when usage justifies it. Nothing in the code changes.
 - zeke-ai-server already deploys a `livekit.service`. Decide whether the city and Zeke share one LiveKit project; sharing makes dispatch simplest.
 
+## Screens and 100ms
+
+Screens in the world take their video from 100ms: see [SCREENS.md](SCREENS.md). The meeting rooms on hubculture.city use 100ms too, in place of Jitsi. Voice and calls inside the worlds (this page) are still LiveKit; decide whether to move them as well, so the city doesn't run two systems.
+
 ## Next
 
 - Stage mode for events: speakers publish, the audience only subscribes, with egress to stream or record.

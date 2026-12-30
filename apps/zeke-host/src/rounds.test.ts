@@ -136,3 +136,38 @@ describe("Zeke's rounds", () => {
     expect(closest).toBeLessThan(40);
   });
 });
+
+describe("Zeke stays with people", () => {
+  const room = "world:emerald-city", ritesh: Actor = { ...human, hubId: 8, displayName: "Ritesh" };
+  function setup() {
+    const clock = { t: 0 }, agent = fakeAgent([human, ritesh]);
+    const r = new ZekeRounds({ agent, worlds: [loadWorld("emerald-city")!], now: () => clock.t, speed: 10 });
+    const run = (s: number) => { for (let i = 0; i < s; i++) (clock.t += 1000), r.tick(1); };
+    const at = (id: number, x: number) => r.saw(room, id, { local: { x, y: 3.6, z: 392 } });
+    return { clock, r, run, at };
+  }
+
+  it("stays as long as they are about, and goes back to his rounds once they go quiet or leave", () => {
+    const { r, run, at } = setup();
+    at(7, 90);
+    r.attend(room, 7, { spoken: true });
+    for (let m = 0; m < 20; m++) run(60), r.heard(room, 7);
+    expect(r.whereIs(room)).toBe("with Stan");
+    run(6 * 60);
+    expect(r.whereIs(room)).not.toBe("with Stan");
+  });
+
+  it("isn't pulled out of a conversation by somebody arriving, but goes to whoever asks for him", () => {
+    const { r, run, at } = setup();
+    at(7, 90);
+    r.attend(room, 7, { spoken: true });
+    run(20);
+    at(8, 200);
+    expect(r.attend(room, 8)).toBe(false);
+    run(60);
+    expect(r.whereIs(room)).toBe("with Stan");
+    expect(r.attend(room, 8, { maxDistance: Infinity, spoken: true })).toBe(true);
+    run(60);
+    expect(r.whereIs(room)).toBe("with Ritesh");
+  });
+});

@@ -8,7 +8,7 @@
  * The door and the pool are on +z; y is up from the lawn. All villas share one model, a dozen draw calls each.
  * What you bump into is one unseen, simpler mesh.
  */
-import { Color3, Mesh, PBRMaterial, StandardMaterial, TransformNode, Vector3, type Scene, type Texture } from "@babylonjs/core";
+import { Color3, Mesh, PBRMaterial, StandardMaterial, TransformNode, Vector3, type Scene, type Texture } from "./babylon";
 import { at, Kit, meshes, picture, round, type V3, type XZ } from "./kit";
 
 export interface VillaLot {

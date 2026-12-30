@@ -4016,5 +4016,13 @@
    ],
    "rotationY": -1.204
   }
- ]
+ ],
+ "agentBoard": {
+  "position": [
+   802,
+   0,
+   1137
+  ],
+  "rotationY": -1.82
+ }
 }

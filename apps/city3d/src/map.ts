@@ -9,7 +9,7 @@
  */
 import { escapeHtml } from "./html";
 import { listPlaces } from "./places";
-import type { UniversalCamera } from "@babylonjs/core";
+import type { UniversalCamera } from "./babylon";
 import type { OsmTown } from "@emerald-city/world";
 
 export interface MapMarker {

@@ -1,16 +1,28 @@
-import { Engine, WebGPUEngine, type AbstractEngine } from "@babylonjs/core";
+import { Engine, type AbstractEngine } from "./babylon";
 
-/** WebGPU where the browser supports it, otherwise WebGL2. `?renderer=webgl` forces WebGL. */
+const isPhone = () => matchMedia("(pointer: coarse)").matches && Math.min(screen.width, screen.height) < 820;
+
+/**
+ * WebGL2 on phones (lighter: no second engine to download), WebGPU on computers that have it.
+ * `?renderer=webgl` or `?renderer=webgpu` chooses. A browser that loses its WebGPU device starts over on WebGL.
+ */
 export async function createEngine(canvas: HTMLCanvasElement): Promise<{ engine: AbstractEngine; kind: "webgpu" | "webgl" }> {
-  const forceWebGL = new URLSearchParams(location.search).get("renderer") === "webgl";
-  if (!forceWebGL && (await WebGPUEngine.IsSupportedAsync)) {
+  const asked = new URLSearchParams(location.search).get("renderer");
+  const forceWebGL = asked === "webgl" || (asked !== "webgpu" && isPhone());
+  if (!forceWebGL && "gpu" in navigator && (await (navigator.gpu as { requestAdapter(): Promise<unknown> }).requestAdapter().catch(() => null))) {
     try {
+      const { WebGPUEngine } = await import("./webgpu");
       const engine = new WebGPUEngine(canvas, { antialias: true, adaptToDeviceRatio: true });
       await engine.initAsync();
+      engine.onContextLostObservable.addOnce(() => {
+        const url = new URL(location.href);
+        url.searchParams.set("renderer", "webgl");
+        location.replace(url);
+      });
       return { engine, kind: "webgpu" };
     } catch (err) {
       console.warn("WebGPU init failed, falling back to WebGL2", err);
     }
   }
-  return { engine: new Engine(canvas, true, { preserveDrawingBuffer: true, stencil: true }, true), kind: "webgl" };
+  return { engine: new Engine(canvas, true, { stencil: true }, true), kind: "webgl" };
 }

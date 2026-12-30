@@ -1,4 +1,4 @@
-import { Vector3, type UniversalCamera } from "@babylonjs/core";
+import { Vector3, type UniversalCamera } from "./babylon";
 import { setButton } from "./ui";
 
 /**

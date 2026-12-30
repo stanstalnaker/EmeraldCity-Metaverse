@@ -5,7 +5,7 @@
  * Reads hello-world.ai's public API (VITE_HELLO_URL; "/hello" in development) while someone is near.
  * Without it the hall still stands, showing the conference's name and dates.
  */
-import { Color3, MeshBuilder, StandardMaterial, TransformNode, Vector3, type AbstractMesh, type Mesh, type Scene, type UniversalCamera } from "@babylonjs/core";
+import { Color3, MeshBuilder, StandardMaterial, TransformNode, Vector3, type AbstractMesh, type Mesh, type Scene, type UniversalCamera } from "../babylon";
 import type { Hall } from "@emerald-city/world";
 import { escapeHtml } from "../html";
 import { Plants, type Plant, type PlantKind } from "../plants";

@@ -7,9 +7,11 @@
  * Every shape is a flat outline pushed to a thickness, gathered into one mesh per material, so the
  * whole house costs about a dozen draw calls. x is east, z north, y up from the finished floor (0).
  */
-import { Color3, Mesh, PBRMaterial, StandardMaterial, Texture, TransformNode, VertexData, type Scene } from "@babylonjs/core";
+import { Color3, Mesh, PBRMaterial, StandardMaterial, Texture, TransformNode, VertexData, type Scene } from "./babylon";
 
-export type LodgeMaterial = "timber" | "pine" | "panel" | "carpet" | "dark" | "bench" | "warm" | "red" | "white" | "clear" | "signs";
+import { boardMaterial } from "./live-screens";
+
+export type LodgeMaterial = "timber" | "pine" | "panel" | "carpet" | "dark" | "bench" | "warm" | "red" | "white" | "clear" | "signs" | "screen";
 export interface LodgePart {
   positions: number[];
   normals: number[];
@@ -287,6 +289,11 @@ export function lodgeGeometry(ground: (x: number, z: number) => number) {
   }
   box("pine", "solid", from, HALL.e - 0.05, 0, OFFICE.top, OFFICE.n, OFFICE.wall);
 
+  // The lodge's own screen, on the east wall of the open space, facing the door.
+  const TV = { x: HALL.e - 0.36, z: -1.05, y: 1.95, w: 2.88, h: 1.62 };
+  box("dark", "open", TV.x, HALL.e - 0.05, TV.y - TV.h / 2 - 0.05, TV.y + TV.h / 2 + 0.05, TV.z - TV.w / 2 - 0.05, TV.z + TV.w / 2 + 0.05);
+  face("screen", "open", [[0, 0], [1, 0], [1, 1], [0, 1]].map(([u, v]): V3 => [TV.x - 0.02, TV.y + (v! - 0.5) * TV.h, TV.z - (u! - 0.5) * TV.w]), [-1, 0, 0], (_, i) => [i === 1 || i === 2 ? 1 : 0, i > 1 ? 1 : 0]);
+
   // The open space: benches in the lodge's colours round low tables, and the bar under the TL mark.
   sign("mark", 4.5, 2.15, HALL.n - 0.15, [0, -1], 1.4);
   sign("name", 0.6, 2.1, HALL.n - 0.15, [0, -1], 0.5);
@@ -351,6 +358,7 @@ export function buildTechlodge(scene: Scene, id: string, root: TransformNode, ti
     warm: () => lit("warm", [1, 0.72, 0.2]),
     red: () => lit("red", [1, 0.16, 0.08]),
     white: () => lit("white", [0.86, 0.88, 1]),
+    screen: () => boardMaterial(scene, "lodge-screen", "The Techlodge", ["Promenade 95, Davos Platz"]),
     signs: () => {
       const m = new PBRMaterial("lodge-signs", scene);
       const t = new Texture(`${import.meta.env.BASE_URL}brand/techlodge-signs.png`, scene);

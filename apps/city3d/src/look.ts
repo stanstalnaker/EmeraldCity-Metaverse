@@ -1,4 +1,4 @@
-import type { UniversalCamera } from "@babylonjs/core";
+import type { UniversalCamera } from "./babylon";
 
 /** Radians turned per CSS pixel dragged: a thumb's swipe across a phone turns about half round. */
 const TURN = 0.0062;
