@@ -28,7 +28,7 @@ import { People } from "./people";
 import { setupHelloHall } from "./hello";
 import { groundAt } from "./hello/shape";
 import { chooseQuality, keepSharp, runBenchmark, startPerfOverlay, skipSpecks } from "./perf";
-import { chatChannel, chatLine, openChat, setupChat } from "./chat";
+import { chatLine, chatOffline, onSend, openChat, setupChat } from "./chat";
 import { setupPhone } from "./phone";
 import { setupTouchLook } from "./look";
 import { buildSquareScreen, LiveScreens } from "./live-screens";
@@ -747,6 +747,14 @@ async function main() {
     void flyIn(scene, camera, canvas, { pos: land.pos.clone(), yaw: land.yaw }).then(() => arrive(land.pos));
   }
   await startPeople(scene, camera, world, worldSlug);
+  // Signed out, then back from signing in on another tab: join in without starting the city again.
+  let joining = false, triedAt = performance.now();
+  window.addEventListener("focus", () => {
+    if (people || joining || params.has("shot") || performance.now() - triedAt < 3000) return;
+    joining = true;
+    triedAt = performance.now();
+    void startPeople(scene, camera, world, worldSlug, true).then((p) => void (p && chatLine("You're signed in."))).finally(() => (joining = false));
+  });
   if (meet > 0 && people) meetWhenHere(meet, people, (spot) => goTo(new Vector3(spot.position.x, spot.position.y - EYE, spot.position.z), spot.yaw), (hubId, x, y) => direct?.card(hubId, x, y));
   readyAt = performance.now() - t0;
   if (params.has("perf") || params.has("bench")) {
@@ -807,12 +815,25 @@ let people: People | null = null;
 let direct: Direct | null = null;
 let services: ReturnType<typeof setupServices> | null = null;
 
-async function startPeople(scene: Scene, camera: UniversalCamera, w: WorldManifest, slug: string): Promise<People | null> {
+async function askZeke(text: string) {
+  chatLine(`You: ${text}`, "chat", "zeke");
+  const wait = chatLine("Zeke is thinking…", "system", "zeke");
+  const slow = setTimeout(() => (wait.textContent = "Zeke is on his way…"), 7000);
+  const answer = await people!.askZeke(text).finally(() => {
+    clearTimeout(slow);
+    wait.remove();
+  });
+  chatLine(`Zeke: ${answer}`, "zeke");
+}
+
+async function startPeople(scene: Scene, camera: UniversalCamera, w: WorldManifest, slug: string, again = false): Promise<People | null> {
   const url = (import.meta.env.VITE_PRESENCE_URL as string | undefined) ?? (import.meta.env.DEV ? `ws://${location.hostname}:8787` : null);
   const token = await presenceToken();
   const log = chatLine;
   if (!url || !token || params.has("shot")) {
-    if (!params.has("shot")) log(url ? "Sign in with your HubID to meet people here." : "Presence is not configured.");
+    if (!params.has("shot") && !again) log(url ? "Sign in with your HubID to meet people here." : "Presence is not configured.");
+    const signIn = $<HTMLAnchorElement>("me").href;
+    chatOffline(url ? "Sign in with your HubID to talk with Zeke and the people here. Your message is still in the box." : "Presence is not configured.", url && signIn ? { label: "Sign in", href: signIn } : undefined);
     return null;
   }
   const spawn = w.defaultSpawn.position;
@@ -830,24 +851,10 @@ async function startPeople(scene: Scene, camera: UniversalCamera, w: WorldManife
     onWhisper: (from, to, text) => direct?.onWhisper(from, to, text),
     onCall: (from, action, detail) => direct?.onCall(from, action, detail),
   });
-  const form = $<HTMLFormElement>("chat-form");
-  const input = $<HTMLInputElement>("chat-input");
-  form.onsubmit = async (e) => {
-    e.preventDefault();
-    const text = input.value.trim();
-    if (!text || !people) return;
-    input.value = "";
-    if (chatChannel() === "zeke") {
-      chatLine(`You: ${text}`, "chat", "zeke");
-      const wait = chatLine("Zeke is thinking…", "system", "zeke");
-      const slow = setTimeout(() => (wait.textContent = "Zeke is on his way…"), 7000);
-      const answer = await people.askZeke(text).finally(() => {
-        clearTimeout(slow);
-        wait.remove();
-      });
-      chatLine(`Zeke: ${answer}`, "zeke");
-    } else people.say(text);
-  };
+  onSend((text, channel) => {
+    if (channel === "zeke") void askZeke(text);
+    else people?.say(text);
+  });
   $("voice-btn").onclick = async () => {
     if (!people) return;
     if (people.voiceOn) {
