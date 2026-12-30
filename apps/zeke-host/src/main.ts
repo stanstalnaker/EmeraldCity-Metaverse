@@ -5,7 +5,8 @@
  *   ZEKE_HUBID_TOKEN=...  ZEKE_API_URL=...  ZEKE_SYSTEM_TOKEN=...  ZEKE_ROOMS=map,property:209
  *
  * In every world room he hosts (world:<slug>), Zeke walks his rounds (rounds.ts), greets people
- * arriving and walks over to anyone who speaks to him. ZEKE_WALK=0 keeps him still.
+ * arriving and walks over to anyone who speaks to him. ZEKE_WALK=0 keeps him still. He also speaks with
+ * the other agents (agents.ts). ZEKE_LEADS=0 keeps him from starting those conversations.
  */
 import { CityAgent } from "@emerald-city/agents";
 import { createServer } from "node:http";
@@ -15,6 +16,7 @@ import { devResolver, hubIdRemoteResolver, parseServiceKeys, withServiceKeys } f
 import { zekeBody } from "./body";
 import { zekeFromEnv } from "@emerald-city/zeke-client";
 import { loadWorld, type WorldInfo } from "@emerald-city/agents/atlas";
+import { ZekeAgents } from "./agents";
 import { startZekeHost } from "./host";
 import { ZekeRounds } from "./rounds";
 
@@ -47,9 +49,15 @@ if (rounds) {
   }, 500);
 }
 
+// Zeke with the other agents: he passes on questions, welcomes newcomers and guides them. ZEKE_LEADS=0
+// keeps him from speaking to an agent first; he still passes on what people ask him to.
+const agents = new ZekeAgents({ agent, brain: zeke, rooms, rounds });
+if (process.env.ZEKE_LEADS !== "0") setInterval(() => void agents.tick(), 60_000);
+
 startZekeHost({
   agent,
   zeke,
+  agents,
   getProperty: (id) => hubid.getProperty(id),
   rooms,
   rounds,

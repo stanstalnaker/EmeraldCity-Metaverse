@@ -1,3 +1,5 @@
+import { createHmac } from "node:crypto";
+
 /**
  * Client for Zeke's `POST /chat` (hub-culture/zeke-ai-server, app.py).
  *
@@ -55,6 +57,19 @@ export class ZekeError extends Error {
   }
 }
 
+/** An agent in the city, as presence verified it. */
+export interface SeenAgent { id: number; name: string; owner_id?: number; world: string }
+
+/** Something Zeke and an agent really said to each other. */
+export interface AgentDealing {
+  agent: SeenAgent;
+  kind: "welcome" | "lead" | "relay" | "asked";
+  zeke_said: string;
+  agent_said?: string;
+  /** Who a relayed answer was for (askerRef): only they are shown it again. */
+  for_ref?: string;
+}
+
 /** Router nodes stream classification tokens, not answer text. */
 const NON_ANSWER_NODE = /router/i;
 
@@ -65,6 +80,36 @@ export class ZekeClient {
   constructor(private readonly opts: ZekeClientOptions) {
     this.baseUrl = opts.baseUrl.replace(/\/+$/, "");
     this.fetchImpl = opts.fetch ?? globalThis.fetch.bind(globalThis);
+  }
+
+  /** The keyed hash by which Zeke's memory knows an asker (zeke-ai-server agent_memory.asker_ref): no HubID leaves here in the clear. */
+  askerRef(hubId: number): string {
+    return createHmac("sha256", this.opts.token).update(`city-asker:${hubId}`).digest("hex").slice(0, 32);
+  }
+
+  /** Which of these agents he has welcomed, and which are set apart. */
+  async met(agents: SeenAgent[]): Promise<Record<string, { welcomed: boolean; quarantined: boolean }>> {
+    return (await this.post<{ agents: Record<string, { welcomed: boolean; quarantined: boolean }> }>("/agents/met", { agents })).agents ?? {};
+  }
+
+  async recordDealing(d: AgentDealing): Promise<void> {
+    await this.post("/agents/dealings", { ...d, zeke_said: d.zeke_said.slice(0, 4000), agent_said: d.agent_said?.slice(0, 4000) });
+  }
+
+  /** One useful word to one of these agents, or null when there is nothing worth saying. */
+  async lead(agents: SeenAgent[]): Promise<{ to: number; text: string } | null> {
+    return agents.length ? (await this.post<{ tell: { to: number; text: string } | null }>("/agents/lead", { agents })).tell ?? null : null;
+  }
+
+  private async post<T>(path: string, body: unknown): Promise<T> {
+    const res = await this.fetchImpl(`${this.baseUrl}${path}`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${this.opts.token}`, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(this.opts.timeoutMs ?? 60_000),
+    });
+    if (!res.ok) throw new ZekeError(`Zeke ${path} failed (${res.status})`, res.status);
+    return (await res.json()) as T;
   }
 
   /** Raw SSE events from one /chat call. */
@@ -141,7 +186,7 @@ export async function* parseSse(body: ReadableStream<Uint8Array>): AsyncGenerato
 }
 
 export interface CityContextInput {
-  asker: { kind: "human" | "agent"; hubId: number; displayName: string; ownerHubId?: number };
+  asker: { kind: "human" | "agent"; hubId: number; displayName: string; ownerHubId?: number; /** ZekeClient.askerRef */ ref?: string };
   room?: string;
   property?: { id: number; name: string; message?: string } | null;
   /** Names of others present in the room. */
@@ -149,6 +194,8 @@ export interface CityContextInput {
   intent?: string;
   /** Zeke's own body in this world (server state from zeke-host's rounds), so he can say where he is and walk to people. */
   body?: object;
+  /** Names of the other agents in the city he can speak to now; leave out where he can't. */
+  agents?: string[];
 }
 
 const clip = (s: string, n: number) => s.replace(/[\u0000-\u001f]/g, " ").slice(0, n);
@@ -172,6 +219,7 @@ export function buildCityContext(c: CityContextInput): Record<string, unknown> {
       hub_user_id: c.asker.hubId,
       display_name: clip(c.asker.displayName, 80),
       ...(c.asker.ownerHubId ? { owner_hub_user_id: c.asker.ownerHubId } : {}),
+      ...(c.asker.ref ? { ref: c.asker.ref } : {}),
     },
     ...(c.room ? { room: clip(c.room, 64) } : {}),
     ...(c.property
@@ -180,6 +228,7 @@ export function buildCityContext(c: CityContextInput): Record<string, unknown> {
     ...(c.present?.length ? { present: c.present.slice(0, 20).map((n) => clip(n, 80)) } : {}),
     ...(c.intent ? { intent: clip(c.intent, 64) } : {}),
     ...(c.body ? { body: c.body } : {}),
+    ...(c.agents ? { agents: c.agents.slice(0, 30).map((n) => clip(n, 80)) } : {}),
   };
 }
 
