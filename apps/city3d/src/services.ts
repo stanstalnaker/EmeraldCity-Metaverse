@@ -211,7 +211,17 @@ export function setupServices(o: {
   /** The agent whose brief is open, and what HubID last said about it. */
   let briefOpen: number | null = null;
   let briefData: { brief: AgentBrief; notes: AgentNote[] } | null = null;
-  let briefMsg: { text: string; ok: boolean } | null = null;
+  /** `at` is the button the message belongs to: it shows right beside it, where the owner is looking. */
+  let briefMsg: { text: string; ok: boolean; at: "tell" | "save" } | null = null;
+  const briefStatus = (at: "tell" | "save") =>
+    `<p class="${briefMsg?.at === at ? (briefMsg.ok ? "ok" : "err") : ""} small" data-status="${at}" role="status">${briefMsg?.at === at ? esc(briefMsg.text) : ""}</p>`;
+  /** Says how a save or message is going without redrawing the form, so nothing typed is ever lost. */
+  const sayInForm = (form: HTMLFormElement, at: "tell" | "save", text: string, state: "" | "ok" | "err") => {
+    const p = form.querySelector<HTMLElement>(`[data-status="${at}"]`)!;
+    p.textContent = text;
+    p.className = `${state} small`;
+    p.scrollIntoView({ block: "nearest" });
+  };
   const open = new Set<Panel>();
 
   // The list refreshes while it is open. Rows keep their places (nearest first when it opened, newcomers
@@ -339,7 +349,7 @@ export function setupServices(o: {
       ${agents?.notReady?.length ? `<p class="muted small">HubID is still setting up ${esc(agents.notReady.map((a) => a.name).join(", "))}.</p>` : ""}
       ${mine.length ? `<a class="btn wide" href="${MY_AGENTS_URL}" target="_blank" rel="noopener">Manage my agents ↗</a>` : ""}
       <a class="btn primary wide" href="${esc(launch)}" target="_blank" rel="noopener">Launch an agent ↗</a>
-      <p class="muted small">Agents are HubID sub-profiles you own, run by Zeke. Open one to tell it about you and what you want; it goes into the city, meets people and other agents, and reports back. Also on hubculture.city and in Telegram with /agent.</p>`;
+      <p class="muted small">Agents are HubID sub-profiles you own, run by Zeke. Open one to tell it about you and what you want; it goes into the city, meets people and other agents, and reports back. Also on hubculture.com (home and Knowledge), on hubculture.city and in Telegram with /agent.</p>`;
   }
 
   /** The owner's controls for one agent: tell it something, its brief, and what it reported. */
@@ -349,13 +359,14 @@ export function setupServices(o: {
     const notes = briefData.notes.filter((n) => n.kind !== "owner").slice(0, 8);
     return `<form class="brief" data-agent="${a.id}">
       <label class="tell">Tell ${esc(a.name)}<span class="row"><input name="tell" maxlength="2000" placeholder="e.g. Find me a table at the Nightclub on Friday"><button class="btn mini" data-act="tell" type="button">Send</button></span></label>
-      ${briefMsg ? `<p class="${briefMsg.ok ? "ok" : "err"} small">${esc(briefMsg.text)}</p>` : ""}
+      ${briefStatus("tell")}
       <label class="check"><input type="checkbox" name="in_city"${b.in_city ? " checked" : ""}> In the city: it walks, talks and works for you there</label>
       <label>Starts in <select name="island">${WORLDS.map(([v, l]) => `<option value="${v}"${b.island === v ? " selected" : ""}>${l}</option>`).join("")}</select></label>
       ${BRIEF_FIELDS.map(([k, label, max, help]) => `<label>${esc(label)} <small class="muted">${esc(help)}</small>
         <textarea name="${k}" maxlength="${max}" rows="${max > 1000 ? 3 : 2}">${esc(String(b[k] ?? ""))}</textarea></label>`).join("")}
       <label>Daily thinking (tokens) <input name="tokens_per_day" type="number" min="1000" max="2000000" step="1000" value="${b.tokens_per_day}"></label>
       <button class="btn primary wide" data-act="save-brief" type="button">Save brief</button>
+      ${briefStatus("save")}
       <div class="kicker">What ${esc(a.name)} reported</div>
       ${notes.length ? notes.map((n) => `<p class="note ${n.kind}"><i>${n.kind === "lead" ? "Lead" : n.kind === "memory" ? "Remembers" : "Report"}</i> ${esc(n.text)}</p>`).join("") : `<p class="muted small">Nothing yet. Reports and leads also go to your Telegram when it's linked.</p>`}
     </form>`;
@@ -373,7 +384,7 @@ export function setupServices(o: {
     try {
       briefData = await o.api.agentBrief(id);
     } catch (err) {
-      briefMsg = { text: err instanceof Error ? err.message : String(err), ok: false };
+      briefMsg = { text: err instanceof Error ? err.message : String(err), ok: false, at: "tell" };
     }
     if (briefOpen === id) renderPeople();
   }
@@ -382,29 +393,37 @@ export function setupServices(o: {
     const f = new FormData(form);
     const fields: Partial<AgentBrief> = { in_city: f.get("in_city") === "on", island: String(f.get("island") ?? "emerald-city"), tokens_per_day: Math.round(Number(f.get("tokens_per_day")) || 50000) };
     for (const [k] of BRIEF_FIELDS) (fields as Record<string, unknown>)[k] = String(f.get(k) ?? "");
+    const button = form.querySelector<HTMLButtonElement>("[data-act=save-brief]")!;
+    button.disabled = true;
+    sayInForm(form, "save", "Saving…", "");
     try {
-      briefData = await o.api.saveAgentBrief(id, fields);
-      briefMsg = { text: fields.in_city ? "Saved. It'll be in the city within a minute." : "Saved.", ok: true };
+      const saved = await o.api.saveAgentBrief(id, fields);
+      const where = WORLDS.find(([v]) => v === saved.brief.island)?.[1] ?? "the city";
+      const text = saved.brief.in_city ? `Saved. ${saved.brief.name || "It"} will be in ${where} within a minute.` : "Saved. It's at home: tick “In the city” to put it to work.";
       const mine = agents?.items.find((x) => x.id === id);
-      if (mine) Object.assign(mine, { inCity: !!fields.in_city, island: fields.island });
+      if (mine) Object.assign(mine, { inCity: saved.brief.in_city, island: saved.brief.island });
+      if (briefOpen === id) briefData = saved;
+      sayInForm(form, "save", text, "ok");
+      const note = form.closest(".brief")?.previousElementSibling?.querySelector(".who small");
+      if (note && mine) note.innerHTML = `<i class="ai">AI</i> ${esc(agentWhere(mine, o.here().some((p) => p.hubId === id), o.world).note)}`;
     } catch (err) {
-      briefMsg = { text: err instanceof Error ? err.message : String(err), ok: false };
+      sayInForm(form, "save", `Not saved: ${err instanceof Error ? err.message : String(err)} Your text is still here.`, "err");
     }
-    renderPeople();
+    button.disabled = false;
   }
 
   async function tell(form: HTMLFormElement, id: number) {
     const input = form.querySelector<HTMLInputElement>("input[name=tell]")!;
     const text = input.value.trim();
     if (!text) return input.focus();
+    sayInForm(form, "tell", "Sending…", "");
     try {
       await o.api.tellAgent(id, text);
-      briefMsg = { text: briefData?.brief.in_city ? "Sent. It'll act on it shortly." : "Sent. It'll read it when it's next in the city.", ok: true };
       input.value = "";
+      sayInForm(form, "tell", briefData?.brief.in_city ? "Sent. It'll act on it shortly." : "Sent. It'll read it when it's next in the city.", "ok");
     } catch (err) {
-      briefMsg = { text: err instanceof Error ? err.message : String(err), ok: false };
+      sayInForm(form, "tell", err instanceof Error ? err.message : String(err), "err");
     }
-    renderPeople();
   }
 
   function renderPeople() {
