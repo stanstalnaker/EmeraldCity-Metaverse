@@ -415,7 +415,7 @@
     <div class="glass hair" id="place-card" role="status" aria-live="polite"></div>
     <div id="chat" data-channel="everyone"><div id="chat-log" aria-live="polite"></div>
       <div id="chat-tabs" class="glass" role="tablist"><button type="button" role="tab" class="on" data-channel="everyone">Everyone</button><button type="button" role="tab" data-channel="zeke">Zeke</button><button type="button" id="chat-close" aria-label="Close chat">✕</button></div>
-      <form id="chat-form" class="glass"><input id="chat-input" maxlength="2000" autocomplete="off" placeholder="Say something to everyone…" aria-label="Message" enterkeyhint="send" /><button class="btn primary icon" title="Send" aria-label="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12l16-8-6 16-2-6-8-2z" /></svg></button></form></div>
+      <form id="chat-form" onsubmit="return false" class="glass"><input id="chat-input" maxlength="2000" autocomplete="off" placeholder="Say something to everyone…" aria-label="Message" enterkeyhint="send" /><button class="btn primary icon" title="Send" aria-label="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12l16-8-6 16-2-6-8-2z" /></svg></button></form></div>
     <div class="glass" id="help">
       <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move</span><span><kbd>Shift</kbd> run</span><span><kbd>Space</kbd> jump</span><span><kbd>F</kbd> fly</span><span>drag to look</span><span>click someone to message them</span><span><kbd>M</kbd> map</span><span><kbd>T</kbd> time of day</span><span>walk through a portal to travel</span>
     </div>
@@ -439,7 +439,7 @@
     <aside class="sheet glass hair" id="wallet-panel" aria-label="Wallet">
       <header><div><div class="kicker">Your Ven</div><h3>Wallet</h3></div><button class="btn icon close" aria-label="Close">✕</button></header>
       <div class="ven-big"><span class="ven-glyph" aria-hidden="true"></span><span id="wallet-balance">—</span><small>Ven</small></div>
-      <form id="send-form" class="stack">
+      <form id="send-form" onsubmit="return false" class="stack">
         <div class="kicker">Send Ven</div>
         <input class="field" id="send-to" placeholder="To: a person from People, or a HubID number" autocomplete="off" />
         <input class="field" id="send-amount" type="number" min="0.01" step="0.01" inputmode="decimal" placeholder="Amount of Ven" />

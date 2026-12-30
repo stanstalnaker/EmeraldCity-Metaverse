@@ -69,7 +69,46 @@ export function closeChat() {
   $("chat-input").blur();
 }
 
+/** What sending does once you are connected; null while there is nobody to send to. */
+let send: ((text: string, ch: Channel) => void) | null = null;
+let offline: { why: string; link?: { label: string; href: string } } = { why: "Still connecting to the city. Try again in a moment." };
+
+/** Connected: messages go here from now on. */
+export function onSend(f: (text: string, ch: Channel) => void) {
+  send = f;
+}
+
+/** Not connected: what to tell somebody who writes, and where they can put it right. */
+export function chatOffline(why: string, link?: { label: string; href: string }) {
+  send = null;
+  offline = { why, link };
+}
+
+/** Enter in the chat box. It never submits the page's form, which would reload the whole city. */
+function submit(e: Event) {
+  e.preventDefault();
+  const input = $<HTMLInputElement>("chat-input"), text = input.value.trim();
+  if (!text) return;
+  if (send) {
+    input.value = "";
+    return send(text, channel);
+  }
+  // What they wrote stays in the box. Say why once, not once for every try.
+  $("chat-log").querySelectorAll(".offline").forEach((o) => o.remove());
+  const line = chatLine(offline.why);
+  line.classList.add("offline");
+  if (offline.link) {
+    const a = document.createElement("a");
+    a.textContent = offline.link.label;
+    a.href = offline.link.href;
+    a.target = "_blank";
+    a.rel = "noopener";
+    line.append(" ", a);
+  }
+}
+
 export function setupChat() {
+  $<HTMLFormElement>("chat-form").onsubmit = submit;
   document.querySelectorAll<HTMLButtonElement>("#chat-tabs button[data-channel]").forEach((b) => (b.onclick = () => openChat(b.dataset.channel as Channel)));
   $("chat-close").onclick = closeChat;
   // Keys typed in chat must not walk the camera.
