@@ -1,4 +1,4 @@
-import { EngineInstrumentation, SceneInstrumentation, type AbstractEngine, type Scene, type UniversalCamera, Vector3 } from "./babylon";
+import { EngineInstrumentation, Mesh, SceneInstrumentation, type AbstractEngine, type AbstractMesh, type Scene, type UniversalCamera, Vector3 } from "./babylon";
 
 /**
  * Performance tools for testing on real devices (docs/DEVICE-TESTING.md).
@@ -161,4 +161,20 @@ export function runBenchmark(scene: Scene, camera: UniversalCamera, sample: () =
       (window as unknown as { __bench: unknown }).__bench = result;
     }
   });
+}
+
+/** The distance at which something this big (radius, m) is a speck on a phone: under about 4 of its 700 points. */
+export const speckAt = (radius: number) => Math.max(120, radius * 390);
+/** The fronts of the house rows cost 17,000 triangles a row; from further off than this they are lost in the haze. */
+const ROWS = /^post_house/, ROWS_SEEN = 850;
+
+/** For phones: leave out what is too small to see from here. Copies of a mesh follow their original. */
+export function skipSpecks(meshes: AbstractMesh[]) {
+  for (const m of meshes) {
+    if (!(m instanceof Mesh) || m.getTotalVertices() === 0 || m.hasLODLevels) continue;
+    m.computeWorldMatrix(true);
+    const row = ROWS.test(m.name) || ROWS.test(m.parent?.name ?? "") || ROWS.test(m.parent?.parent?.name ?? "");
+    const d = speckAt(m.getBoundingInfo().boundingSphere.radiusWorld);
+    m.addLODLevel(row ? Math.min(d, ROWS_SEEN) : d, null);
+  }
 }

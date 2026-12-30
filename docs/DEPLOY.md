@@ -245,7 +245,7 @@ Generate the secret with `openssl rand -hex 32`. zeke-host exits (and Zeke stays
 `map,world:emerald-city,world:davos,world:bermuda`) and in each world room walks his rounds
 (`apps/zeke-host/src/rounds.ts`: Arrival, Emerald Plaza, City Hall, the Nightclub; in Davos the
 Hub Culture pavilions along the real streets), greets people as they arrive, and walks over to
-anyone who says "Zeke" in chat or asks him from the Ask Zeke box. `ZEKE_WALK=0` keeps him still.
+anyone who says "Zeke" in chat or asks him from the Ask Zeke box. `ZEKE_WALK=0` keeps him still, and `ZEKE_LEADS=0` keeps him from speaking to other agents first.
 The 3D client shows the real Zeke in place of its stand-in when his HubID (`VITE_ZEKE_HUBID`,
 default 39) is in the room. Run **one** zeke-host only: two would show two Zekes.
 

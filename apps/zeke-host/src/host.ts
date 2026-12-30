@@ -2,12 +2,13 @@ import { isAgent, type Actor, type AgentReplyBody, type AgentRequestBody, type P
 import type { CityAgent } from "@emerald-city/agents";
 import { buildCityContext, ZekeError, type ZekeAnswer, type ZekeAsk, type ZekeClient } from "@emerald-city/zeke-client";
 import { travelMode, type TravelRequest } from "@emerald-city/agents";
+import { takeAsk, type ZekeAgents } from "./agents";
 import type { ZekeRounds } from "./rounds";
 
 export interface ZekeHostOptions {
   /** CityAgent connected with Zeke's own HubID agent token. */
   agent: CityAgent;
-  zeke: Pick<ZekeClient, "ask">;
+  zeke: Pick<ZekeClient, "ask"> & Partial<Pick<ZekeClient, "askerRef">>;
   /** Looks up a property for context; failures are ignored. */
   getProperty?: (id: number) => Promise<Property>;
   /** Rooms Zeke hosts, e.g. ["map", "property:209"]. */
@@ -19,6 +20,10 @@ export interface ZekeHostOptions {
   now?: () => number;
   /** Zeke walking the world rooms (see rounds.ts); without it he stays put. */
   rounds?: ZekeRounds;
+  /** Zeke with the other agents (agents.ts): without it he can't pass anything on to them. */
+  agents?: ZekeAgents;
+  /** How long he waits for a quick answer from another agent before replying without it. */
+  relayWaitMs?: number;
   /** World names by room, for greetings ("Welcome to Davos"). */
   worldNames?: Record<string, string>;
   /** Pause before the one retry when his brain fails on a question. */
@@ -33,6 +38,7 @@ export interface ZekeHostOptions {
  * Zeke as the city's host:
  *  - help desk: answers `request`s from agents and people (agents reach it as "zeke")
  *  - concierge: greets people arriving in hosted property rooms
+ *  - referee: passes questions on to other agents and brings back their answers (agents.ts)
  *  - conversation: replies when a person addresses "Zeke" in room chat
  */
 export function startZekeHost(o: ZekeHostOptions): { stop: () => void } {
@@ -91,7 +97,14 @@ export function startZekeHost(o: ZekeHostOptions): { stop: () => void } {
     return "I still can't reach my knowledge, sorry. Try me again in a few minutes, or message me on Telegram (@ZekeSI_bot).";
   };
 
+  /** Brings an agent's answer to whoever asked for it, once it comes. */
+  const bring = (asker: Actor, room: string | undefined, line: string) => {
+    if (isAgent(asker)) return void agent.ask(asker.hubId, { text: line, room }, 20_000).catch(() => {});
+    if (room && agent.membersOf(room).some((m) => m.hubId === asker.hubId)) agent.say(room, `${asker.displayName.split(/\s+/)[0]}, ${line}`.slice(0, 2_000));
+  };
+
   const askZeke = async (asker: Actor, text: string, room?: string, intent?: string): Promise<string> => {
+    const began = now();
     // One thread per asker (and room), so follow-ups keep context.
     const key = `${asker.hubId}|${room ?? ""}`;
     const t = threads.get(key);
@@ -102,7 +115,8 @@ export function startZekeHost(o: ZekeHostOptions): { stop: () => void } {
       threadId,
       caller: asker.kind,
       data: buildCityContext({
-        asker: { kind: asker.kind, hubId: asker.hubId, displayName: asker.displayName, ownerHubId: isAgent(asker) ? asker.ownerHubId : undefined },
+        asker: { kind: asker.kind, hubId: asker.hubId, displayName: asker.displayName, ownerHubId: isAgent(asker) ? asker.ownerHubId : undefined, ref: zeke.askerRef?.(asker.hubId) },
+        agents: o.agents?.names(),
         room,
         property: property ? { id: property.id, name: property.name, message: property.message } : null,
         present: room ? agent.membersOf(room).map((m) => m.displayName) : undefined,
@@ -113,7 +127,20 @@ export function startZekeHost(o: ZekeHostOptions): { stop: () => void } {
     failed.delete(asker.hubId);
     if (answer.threadId) threads.set(key, { id: answer.threadId, at: now() });
     // His brain moves his body with a walk tag (zeke-ai-server prompts/system.py CITY_BODY_GUIDE).
-    const { text: said, walk, mode } = takeWalk(answer.text);
+    const { text: plain, ask } = takeAsk(answer.text);
+    const { text: spoken, walk, mode } = takeWalk(plain);
+    let said = spoken;
+    if (ask) {
+      // A quick answer comes with his own; a slower one is brought to them when it arrives.
+      const answered = o.agents ? o.agents.relay(asker, ask.name, ask.text) : Promise.resolve("I can't reach the other agents just now.");
+      const wait = Math.max(0, Math.min(o.relayWaitMs ?? 12_000, answerWithin - (now() - began)));
+      const quick = await Promise.race([answered, new Promise<null>((r) => setTimeout(r, wait, null))]);
+      if (quick) said = `${said}\n${quick}`.trim();
+      else {
+        said ||= `I'm asking ${ask.name}.`;
+        void answered.then((line) => bring(asker, room, line));
+      }
+    }
     if (walk && room && o.rounds) {
       // If he can't actually go, he says so rather than leave someone waiting.
       if (walk === "you") {
@@ -126,12 +153,18 @@ export function startZekeHost(o: ZekeHostOptions): { stop: () => void } {
   agent.onRequest(async (from: Actor, body: AgentRequestBody): Promise<AgentReplyBody> => {
     // Asked from the world (the Ask Zeke box): go to them while answering, however far away they are.
     if (from.kind === "human" && body.room) o.rounds?.attend(body.room, from.hubId, { maxDistance: Infinity, spoken: true });
+    if (from.kind === "agent" && o.agents) {
+      // What he was waiting to hear from it. If it asks something as well, he answers that too.
+      if (o.agents.answered(from, body.text) && !body.text.includes("?")) return { text: "Thank you." };
+      if (!o.agents.mayAnswer(from)) return { text: "We've talked a lot this hour. Let's pick it up again later.", declined: true };
+    }
     let text: string;
     try {
       text = await askZeke(from, body.text, body.room, body.intent);
     } catch {
       return { text: sorry(from), declined: true };
     }
+    if (text && from.kind === "agent") o.agents?.askedBy(from, body.text, text, body.room);
     return text ? { text } : { text: "I don't have an answer for that yet.", declined: true };
   });
 
@@ -168,6 +201,7 @@ export function startZekeHost(o: ZekeHostOptions): { stop: () => void } {
   };
   const onSaid = async (room: string, from: Actor | undefined, text: string) => {
     // Only people, and only when addressed, so agents can't loop Zeke through room chat.
+    if (from?.kind === "agent") o.agents?.heard(room, from, text);
     if (!from || from.kind !== "human") return;
     o.rounds?.heard(room, from.hubId);
     const goesOn = followsUp(room, from, text);

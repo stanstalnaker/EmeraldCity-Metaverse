@@ -129,7 +129,7 @@ export function setupInteractions(
 
     click(mesh, point) {
       const n = mesh.name;
-      const t = teleports.get(n);
+      const t = teleports.get((mesh.metadata?.teleport as string | undefined) ?? n);
       if (t) {
         onTeleport(new Vector3(t.position.x, t.position.y, t.position.z), t.rotationY || undefined, t.id);
         return true;

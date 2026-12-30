@@ -27,12 +27,13 @@ import { buildLandscape, furnish, furnished } from "./landscape";
 import { People } from "./people";
 import { setupHelloHall } from "./hello";
 import { groundAt } from "./hello/shape";
-import { chooseQuality, keepSharp, runBenchmark, startPerfOverlay } from "./perf";
+import { chooseQuality, keepSharp, runBenchmark, startPerfOverlay, skipSpecks } from "./perf";
 import { chatChannel, chatLine, openChat, setupChat } from "./chat";
 import { setupPhone } from "./phone";
 import { setupTouchLook } from "./look";
 import { buildSquareScreen, LiveScreens } from "./live-screens";
 import { setupAgentBoard } from "./agent-board";
+import { dressArrival, type ArrivalGarden } from "./arrival-garden";
 import { ScreenFeeds } from "./screen-feeds";
 import { Screens } from "./screens";
 import { setupInteractions } from "./interactions";
@@ -274,6 +275,8 @@ async function main() {
   }
 
   const terrainMeshes: AbstractMesh[] = [];
+  /** The lily leaf and its water, laid over the plaza you arrive on. */
+  let garden: ArrivalGarden | null = null;
   const streamer = new WorldStreamer(scene, world, modelBase, {
     onLoaded(model, container) {
       // Make the world solid. The legacy client did this per model in callbacks we don't run;
@@ -286,13 +289,28 @@ async function main() {
         if (/^house_type_3_glass$/.test(mesh.material?.name ?? "")) mesh.checkCollisions = false;
       }
       applyLegacyFixups(container.meshes); // before look.adopt: realism copies their alpha
+      if (q.quality === "low") skipSpecks(container.meshes);
       look.adopt(container.meshes);
       interactions.adopt(container.meshes);
       liveScreens?.adopt(container.meshes, screens); // after look.adopt, so the realism pass leaves screen materials alone
       wireScreens(container.meshes);
       if (model.id === "terrain") terrainMeshes.push(...container.meshes);
+      if (model.id === "arrival" && !legacyLook) {
+        garden = dressArrival(scene, container.meshes, new Map(world.teleports.filter((t) => t.group === "kiosk").map((t) => [t.id, t])), q.quality);
+        if (garden) {
+          look.adopt(garden.meshes);
+          look.release(container.meshes.filter((m) => m.name === "floor")); // a low sun would draw the leaf's own facets on it as shadows
+          garden.setMood(mood);
+          garden.follow(camera.position.x, camera.position.z);
+        }
+      }
     },
-    onUnloaded(_model, container) {
+    onUnloaded(model, container) {
+      if (model.id === "arrival" && garden) {
+        look.release(garden.meshes);
+        garden.dispose();
+        garden = null;
+      }
       look.release(container.meshes);
       liveScreens?.release(container.meshes);
     },
@@ -399,7 +417,10 @@ async function main() {
     if (content) return showScreen(name, content);
     walk();
   };
-  scene.onBeforeRenderObservable.add(() => interactions.tick());
+  scene.onBeforeRenderObservable.add(() => {
+    interactions.tick();
+    garden?.follow(camera.position.x, camera.position.z);
+  });
   // Walk, run, jump, fly; terrain worlds stand on the heightmap (cheaper than 260k-vertex collisions).
   // The city is flat but for the hall's mound.
   const hallGround = (x: number, z: number) => {
@@ -511,6 +532,7 @@ async function main() {
     mood = m;
     lightSnow();
     look.setMood(m);
+    garden?.setMood(m);
     // The underwater effect hands the haze back to this when you surface.
     fogBase.color.copyFrom(scene.fogColor);
     fogBase.density = scene.fogDensity;

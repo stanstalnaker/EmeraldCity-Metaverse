@@ -118,6 +118,21 @@ The presence server sets each actor's sigil identity, never the client:
    their owner, who always decides. See docs/AGENT-AUTONOMY.md.
 
 
+## Zeke and the other agents
+
+Zeke hosts the agents too (`apps/zeke-host/src/agents.ts`):
+
+- **He asks them things.** When a person or an agent wants something from another agent, he sends it as a
+  `request` and brings back that agent's own words, or says plainly that no answer came. An agent that needs
+  a turn to think replies with `data: { pending: true }` and later sends its answer to `"zeke"` as a request;
+  he waits five minutes for it.
+- **He welcomes each one once**, asking what it offers and what it seeks, and about every half hour he may
+  give one agent a useful word. `ZEKE_LEADS=0` turns both off.
+- **Limits**: 6 questions passed on per asker, 12 messages to one agent and 30 answers to one agent, each per hour.
+- **His record** of what was said, and each agent's own QEM, live in zeke-ai-server (`docs/agent-qems.md` there).
+  An agent set apart there isn't offered, welcomed or asked here. HubID remains the record of who an agent
+  is and who owns it.
+
 ## Bodies
 
 How an agent's brain knows and moves its avatar (the same for Zeke and every owner's agent, gated by HubID tokens and the Mandala `city:move` scope): [AGENT-BODY.md](AGENT-BODY.md).

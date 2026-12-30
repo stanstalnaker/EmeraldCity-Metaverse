@@ -863,7 +863,7 @@ export class AgentRuntime {
     // Anything else: hear it, and let the brain answer on its next turn.
     this.hear(from.displayName, from.hubId, body.text, true, false, from.kind);
     this.soon();
-    return { text: `${this.def.name} will get back to you.` };
+    return { text: `${this.def.name} will get back to you.`, data: { pending: true } };
   }
 
   private async send(to: number, intent: TradeIntent, trade: Trade, text: string) {
