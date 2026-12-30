@@ -99,6 +99,36 @@ export const AGENT_LAUNCH_URL = "https://hubculture.city/my-agents#launch";
 export const MY_AGENTS_URL = "https://hubculture.city/my-agents";
 
 /** The member API on the beta gate. */
+/** HubID gives at most this many friends at a time, in order of name. */
+const FRIENDS_PAGE = 250;
+
+const plain = (t: string) => t.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().trim();
+
+/** Whether a name has every word typed, whatever their order, capitals or accents. */
+export function matchesName(name: string, typed: string) {
+  const n = plain(name);
+  return plain(typed).split(/\s+/).every((w) => n.includes(w));
+}
+
+/**
+ * Looks friends up by name. Gives null when a newer search has begun: a long list can arrive after the
+ * answer to what was typed since, and must not replace it.
+ */
+export function friendFinder(ask: (name?: string) => Promise<{ items: Friend[] }>) {
+  let latest = 0;
+  return async (typed: string): Promise<Friend[] | null> => {
+    const mine = ++latest;
+    const name = typed.trim();
+    try {
+      const { items } = await ask(name.length >= 2 ? name : undefined);
+      return mine === latest ? items : null;
+    } catch (err) {
+      if (mine !== latest) return null;
+      throw err;
+    }
+  };
+}
+
 export class MemberApi {
   /**
    * `base` is the member API root: the beta gate's `${gate}/_gate/api`, or on the live site
@@ -205,6 +235,7 @@ export function setupServices(o: {
 }) {
   let me: Me | null = null;
   let friends: Friend[] = [];
+  let friendsNote = "";
   let tab: "here" | "friends" | "agents" = "here";
   let agents: MyAgents | null = null;
   let sendTo: { id: number; name: string } | null = null;
@@ -244,7 +275,7 @@ export function setupServices(o: {
     if (want) open.add(p);
     if (want && p === "people") renderPeople();
     if (want && (p === "wallet" || p === "profile")) void loadMe();
-    if (want && p === "people" && tab === "friends" && !friends.length) void loadFriends();
+    if (want && p === "people" && tab === "friends") void loadFriends();
   };
   for (const p of ["people", "wallet", "profile"] as Panel[]) {
     $(`${p}-panel`).addEventListener("pointerdown", (e) => e.stopPropagation());
@@ -299,25 +330,33 @@ export function setupServices(o: {
     tab = b.dataset.tab as typeof tab;
     rowOrder = [];
     renderPeople();
-    if (tab === "friends" && !friends.length) void loadFriends();
+    if (tab === "friends") void loadFriends();
     if (tab === "agents" && !agents) void loadAgents();
   });
   let searchTimer = 0;
-  $<HTMLInputElement>("people-search").addEventListener("input", (e) => {
+  $<HTMLInputElement>("people-search").addEventListener("input", () => {
     clearTimeout(searchTimer);
-    const q = (e.target as HTMLInputElement).value;
-    searchTimer = window.setTimeout(() => (tab === "friends" ? void loadFriends(q) : renderPeople()), 250);
+    if (tab === "friends") renderPeople(); // those already here, at once
+    searchTimer = window.setTimeout(() => (tab === "friends" ? void loadFriends() : renderPeople()), 250);
   });
   $<HTMLInputElement>("people-search").addEventListener("keydown", (e) => e.stopPropagation());
 
-  async function loadFriends(q?: string) {
-    $("people-list").innerHTML = `<p class="muted">Loading your friends…</p>`;
+  const findFriends = friendFinder((name) => o.api.friends(name));
+  /** The friends for what is in the search box now. */
+  async function loadFriends() {
+    friendsNote = "Loading your friends…";
+    renderPeople();
+    let note: string;
     try {
-      friends = (await o.api.friends(q && q.trim().length >= 2 ? q : undefined)).items;
-      renderPeople();
+      const found = await findFriends($<HTMLInputElement>("people-search").value);
+      if (!found) return; // a newer search is on its way
+      friends = found;
+      note = "";
     } catch (err) {
-      $("people-list").innerHTML = `<p class="muted">${esc(err instanceof Error ? err.message : String(err))}</p>`;
+      note = err instanceof Error ? err.message : String(err);
     }
+    friendsNote = note;
+    renderPeople();
   }
 
   async function loadAgents() {
@@ -440,9 +479,11 @@ export function setupServices(o: {
     } else if (tab === "agents") {
       rows = agentRows(here, q);
     } else {
-      rows = friends.length
-        ? friends.map((f) => personRow(f.id, f.name, "human", hereIds.has(f.id) ? "Here now" : "", hereIds.has(f.id), f.picture)).join("")
-        : `<p class="muted">No friends to show yet.</p>`;
+      const list = friends.filter((f) => matchesName(f.name, q));
+      rows = list.length
+        ? list.map((f) => personRow(f.id, f.name, "human", hereIds.has(f.id) ? "Here now" : "", hereIds.has(f.id), f.picture)).join("")
+        : `<p class="muted">${esc(friendsNote || (q ? "None of your friends match." : "No friends to show yet."))}</p>`;
+      if (!q && friends.length >= FRIENDS_PAGE) rows += `<p class="muted">These are the first ${FRIENDS_PAGE}. Search by name for anyone else.</p>`;
     }
     setCount(here.length);
     $("people-list").innerHTML = rows;
@@ -460,6 +501,11 @@ export function setupServices(o: {
     </div>`;
   }
 
+  // A picture that can't be loaded gives way to the initials.
+  $("people-list").addEventListener("error", (e) => {
+    const img = e.target as HTMLElement;
+    if (img instanceof HTMLImageElement && img.closest(".avatar")) img.replaceWith(initials(img.closest<HTMLElement>(".person")?.dataset.name ?? ""));
+  }, true);
   // Typing in the brief mustn't walk the avatar.
   $("people-list").addEventListener("keydown", (e) => {
     if ((e.target as HTMLElement).closest(".brief")) e.stopPropagation();
