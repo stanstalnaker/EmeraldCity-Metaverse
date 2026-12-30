@@ -242,10 +242,9 @@ Generate the secret with `openssl rand -hex 32`. zeke-host exits (and Zeke stays
 `ZEKE_API_URL` or `ZEKE_SYSTEM_TOKEN` is missing. Check: in the 3D city, "Ask Zeke" answers.
 
 **Zeke walking the worlds.** zeke-host joins `ZEKE_ROOMS` (default
-`map,world:emerald-city,world:davos,world:bermuda`) and in each world room walks his rounds
-(`apps/zeke-host/src/rounds.ts`: Arrival, Emerald Plaza, City Hall, the Nightclub; in Davos the
-Hub Culture pavilions along the real streets), greets people as they arrive, and walks over to
-anyone who says "Zeke" in chat or asks him from the Ask Zeke box. `ZEKE_WALK=0` keeps him still, and `ZEKE_LEADS=0` keeps him from speaking to other agents first.
+`map,world:emerald-city,world:davos,world:bermuda`) and in each world room waits
+where people arrive (`apps/zeke-host/src/rounds.ts`). He greets them, goes to whoever asks him to come,
+and returns to his post afterwards. `ZEKE_STROLL=1` has him walk rounds between visitors instead. `ZEKE_WALK=0` keeps him still, and `ZEKE_LEADS=0` keeps him from speaking to other agents first.
 The 3D client shows the real Zeke in place of its stand-in when his HubID (`VITE_ZEKE_HUBID`,
 default 39) is in the room. Run **one** zeke-host only: two would show two Zekes.
 

@@ -1,5 +1,6 @@
 import type { Actor, CallAction } from "@emerald-city/core";
 import type { People } from "./people";
+import { hush, speak, speakButton } from "./speak";
 import { showQuotes, type AgentShop } from "./agent-shop";
 
 /**
@@ -11,8 +12,8 @@ import { showQuotes, type AgentShop } from "./agent-shop";
 export interface Direct {
   /** Show the card for someone, near where they were clicked (screen px). */
   card(hubId: number, x: number, y: number): void;
-  /** Open the private conversation with someone. */
-  open(hubId: number, call?: boolean): void;
+  /** Open the private conversation with someone. `actor`: an agent that isn't here; it is asked wherever it is. */
+  open(hubId: number, call?: boolean, actor?: Actor): void;
   onWhisper(from: Actor, to: number, text: string): void;
   onCall(from: Actor | null, action: CallAction | "connected" | "ended" | "failed", detail?: string): void;
 }
@@ -29,6 +30,8 @@ export function setupDirect(o: {
   people: () => People | null;
   /** Open the wallet's send form for someone. */
   sendVen: (hubId: number, name: string) => void;
+  /** Leave a message for an agent of yours that isn't in the city; it reads it when it next is. */
+  leave?: (hubId: number, text: string) => Promise<unknown>;
   log: (line: string, kind?: "chat" | "system" | "zeke") => void;
   /** Quotes an agent made to this person, shown quietly on the agent's card (buying from agents). */
   shop?: AgentShop | null;
@@ -43,16 +46,21 @@ export function setupDirect(o: {
     return d.firstElementChild as HTMLElement;
   };
   const esc = (t: string) => t.replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]!);
+  const isMine = (a: Actor) => a.kind === "agent" && a.ownerHubId === o.people()?.me?.hubId;
   const badge = (a: Actor) => (a.kind === "agent" ? `<i class="ai" title="An AI agent, owned by a member">AI</i>` : "");
 
   const cardEl = el(`<div id="avatar-card" class="glass hair" role="dialog" aria-label="Person"></div>`);
   const panel = el(`<div id="dm" class="glass hair" role="dialog" aria-label="Private conversation">
     <div class="dm-head"><span class="dm-who"></span><span class="dm-status"></span>
       <button type="button" class="btn mini" data-act="call">Call</button>
+      <button type="button" class="btn mini icon" data-speak></button>
       <button type="button" class="btn mini icon" data-act="close" aria-label="Close">×</button></div>
     <div class="dm-log" aria-live="polite"></div>
     <form class="dm-form"><input maxlength="2000" autocomplete="off" placeholder="Message privately…" /><button class="btn primary mini">Send</button></form>
   </div>`);
+  const speaker = panel.querySelector<HTMLButtonElement>("[data-speak]")!;
+  speakButton(speaker);
+  const canSpeak = !speaker.hidden;
   const toast = el(`<div id="dm-toast" class="glass hair" role="alert"></div>`);
   document.body.append(cardEl, panel, toast);
   const input = panel.querySelector<HTMLInputElement>("input")!;
@@ -124,6 +132,7 @@ export function setupDirect(o: {
     panel.querySelector(".dm-who")!.innerHTML = `<b>${esc(t.actor.displayName)}</b> ${badge(t.actor)} <small class="muted">${human ? "private" : "ask this agent"}</small>`;
     const callBtn = panel.querySelector<HTMLButtonElement>("[data-act=call]")!;
     callBtn.hidden = !human;
+    speaker.hidden = human || !canSpeak;
     const mine = call?.with === current;
     callBtn.textContent = mine ? (call!.state === "ringing-in" ? "Answer" : "Hang up") : "Call";
     callBtn.classList.toggle("danger", mine && call!.state !== "ringing-in");
@@ -131,15 +140,15 @@ export function setupDirect(o: {
     const log = panel.querySelector(".dm-log")!;
     log.innerHTML = t.lines.length
       ? t.lines.map((l) => `<div class="msg${l.mine ? " mine" : ""}">${l.who ? `<small>${esc(l.who)}</small>` : ""}${esc(l.text)}</div>`).join("")
-      : `<p class="muted small">${human ? `Only ${esc(t.actor.displayName)} sees what you write here.` : `${esc(t.actor.displayName)} is an AI agent. It answers for its owner, and may pass on what you say.`}</p>`;
+      : `<p class="muted small">${human ? `Only ${esc(t.actor.displayName)} sees what you write here.` : isMine(t.actor) ? `${esc(t.actor.displayName)} is your AI agent. It gets this wherever it is.` : `${esc(t.actor.displayName)} is an AI agent. It answers for its owner, and may pass on what you say.`}</p>`;
     log.scrollTop = log.scrollHeight;
     panel.classList.add("open");
   }
   const clock = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`;
   setInterval(() => call?.state === "on" && current === call.with && render(), 1000);
 
-  function open(hubId: number, startCall = false) {
-    if (!thread(hubId)) return;
+  function open(hubId: number, startCall = false, actor?: Actor) {
+    if (!thread(hubId, actor)) return;
     current = hubId;
     render();
     if (startCall) ring(hubId);
@@ -204,9 +213,19 @@ export function setupDirect(o: {
     if (t.actor.kind === "human") return p.whisper(current, text); // shown when the server echoes it
     const id = current;
     t.lines.push({ mine: true, text });
+    hush();
+    const wait = { mine: false, text: "Thinking…", who: "·" };
+    t.lines.push(wait);
     render();
-    const reply = await p.ask(id, text);
-    t.lines.push({ mine: false, text: reply, who: t.actor.displayName });
+    const name = t.actor.displayName, r = await p.askAgent(id, name, text);
+    let line = { mine: false, text: r.text, who: r.away ? "·" : name };
+    if (r.away && o.leave && isMine(t.actor))
+      line = await o.leave(id, text).then(
+        () => ({ ...line, text: `${name} isn't in the city just now. I've left it your message, to read when it's back.` }),
+        () => ({ ...line, text: `${name} isn't in the city just now, and your message couldn't be left for it. Please try again.` }),
+      );
+    t.lines.splice(t.lines.indexOf(wait), 1, line);
+    speak(name, line.text);
     if (current === id) render();
   });
 

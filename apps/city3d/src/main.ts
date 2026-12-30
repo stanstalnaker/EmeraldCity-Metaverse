@@ -28,6 +28,8 @@ import { People } from "./people";
 import { setupHelloHall } from "./hello";
 import { groundAt } from "./hello/shape";
 import { chooseQuality, keepSharp, runBenchmark, startPerfOverlay, skipSpecks } from "./perf";
+import { setupNear } from "./near";
+import { hush, speak } from "./speak";
 import { chatLine, chatOffline, onSend, openChat, setupChat } from "./chat";
 import { setupPhone } from "./phone";
 import { setupTouchLook } from "./look";
@@ -98,7 +100,7 @@ async function main() {
   const spawn = spawnFor(world, params.get("pavilion_id"));
   const camera = new UniversalCamera("eye", new Vector3(spawn.position.x, spawn.position.y + 1.7, spawn.position.z), scene);
   camera.rotation.y = spawn.rotationY;
-  camera.minZ = 0.2;
+  camera.minZ = 0.2; // near.ts widens it in the open
   camera.maxZ = world.terrain ? 24000 : 9000;
   camera.angularSensibility = 2200;
   camera.inertia = 0.5; // mouse look settles quickly; movement easing lives in movement.ts
@@ -321,6 +323,8 @@ async function main() {
       $("loading").style.display = text ? "" : "none";
     },
   }, 1.3, glbFormat, glbBase);
+
+  if (q.quality !== "low") setupNear(scene, camera); // phones keep their processor for drawing
 
   // Load what's around the spawn before showing the first frame (avoids falling through terrain).
   await streamer.preload(camera.position);
@@ -569,7 +573,11 @@ async function main() {
   services = setupServices({
     api: MemberApi.from(memberApi, gateUrl),
     world: worldSlug,
-    message: (hubId) => direct?.open(hubId),
+    message: (hubId, mine) => {
+      const owner = people?.me?.hubId;
+      if (mine && owner) direct?.open(hubId, false, { kind: "agent", hubId, displayName: mine, avatarUrl: null, ownerHubId: owner, variant: "ai__ai", scopes: [] });
+      else direct?.open(hubId);
+    },
     here: () => people?.here() ?? [],
     goTo: (hubId) => {
       const spot = people?.spotNear(hubId);
@@ -815,8 +823,12 @@ let people: People | null = null;
 let direct: Direct | null = null;
 let services: ReturnType<typeof setupServices> | null = null;
 
+const leaveNote = (agentId: number, text: string) =>
+  MemberApi.from(import.meta.env.VITE_MEMBER_API as string | undefined, import.meta.env.VITE_GATE_URL as string | undefined).tellAgent(agentId, text);
+
 async function askZeke(text: string) {
   chatLine(`You: ${text}`, "chat", "zeke");
+  hush();
   const wait = chatLine("Zeke is thinking…", "system", "zeke");
   const slow = setTimeout(() => (wait.textContent = "Zeke is on his way…"), 7000);
   const answer = await people!.askZeke(text).finally(() => {
@@ -824,6 +836,7 @@ async function askZeke(text: string) {
     wait.remove();
   });
   chatLine(`Zeke: ${answer}`, "zeke");
+  speak("Zeke", answer);
 }
 
 async function startPeople(scene: Scene, camera: UniversalCamera, w: WorldManifest, slug: string, again = false): Promise<People | null> {
@@ -844,7 +857,7 @@ async function startPeople(scene: Scene, camera: UniversalCamera, w: WorldManife
   // Buying from agents: quotes come from agent-host (VITE_AGENT_API) with the member's own token.
   const agentApi = (import.meta.env.VITE_AGENT_API as string | undefined) ?? null;
   const shop = new AgentShop(agentApi, token, MemberApi.from(import.meta.env.VITE_MEMBER_API as string | undefined, import.meta.env.VITE_GATE_URL as string | undefined));
-  direct = setupDirect({ people: () => people, sendVen: (id, name) => services?.sendVenTo(id, name), log, shop });
+  direct = setupDirect({ people: () => people, leave: (id, text) => leaveNote(id, text), sendVen: (id, name) => services?.sendVenTo(id, name), log, shop });
   people = new People({
     scene, camera, worldSlug: slug, url, token, hostPosition: host, log,
     onVoiceOff: () => setButton("voice-btn", "Voice", false),

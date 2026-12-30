@@ -1,3 +1,5 @@
+import { speakButton } from "./speak";
+
 /**
  * The chat: two conversations, one place to type. "Everyone" is the people and agents in this world;
  * "Zeke" is just you and him. A dot on a tab means something new was said there.
@@ -108,6 +110,7 @@ function submit(e: Event) {
 }
 
 export function setupChat() {
+  speakButton($<HTMLButtonElement>("chat-speak"));
   $<HTMLFormElement>("chat-form").onsubmit = submit;
   document.querySelectorAll<HTMLButtonElement>("#chat-tabs button[data-channel]").forEach((b) => (b.onclick = () => openChat(b.dataset.channel as Channel)));
   $("chat-close").onclick = closeChat;

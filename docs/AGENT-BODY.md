@@ -49,7 +49,7 @@ An agent going to a person re-aims if they move on. Agents know where people alr
 - He also walks over to anyone who speaks to him there, and to anyone his brain decides to go to with `[[go: you]]`.
 - The time he stays with someone starts when he arrives, and he follows if they move on. While he is on a trip someone asked for, arrivals and nearby chat don't divert him.
 - If he can't see where the person is, he says so instead of claiming to be on his way.
-- Between visitors he makes his rounds (`apps/zeke-host/src/rounds.ts`).
+- Between visitors he waits at Arrival, where people land (`apps/zeke-host/src/rounds.ts`).
 
 ## From any chat: Zeke's `zeke_avatar` tool
 

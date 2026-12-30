@@ -81,6 +81,8 @@ export interface RuntimeDeps {
   askOwner?: (agent: AgentDef, what: string) => Promise<boolean>;
   /** Other agents in the city (public offer/seeking), for finding who can help. */
   directory?: (self: AgentRuntime) => DirectoryEntry[];
+  /** How long a private question waits for its answer (tests shorten it). */
+  answerWithinMs?: number;
   /** Shared by all agents: which one greets someone who arrives. */
   greeters?: Greeters;
   /** Keeps reports, memories and leads for the owner. */
@@ -157,7 +159,12 @@ const BACK_TO_POST_MS = 5 * 60_000;
 const STROLL_MS = { from: 45_000, spread: 75_000 } as const;
 const STROLL_M = 5;
 
+/** Somebody waiting for a private answer; null tells them it will come later. */
+interface Asker { from: number; tell: (text: string | null) => void }
+
 const TICK_MS = 200;
+/** How long somebody who writes to it privately waits for the answer. Shorter than the city's own wait (direct.ts). */
+const ANSWER_WITHIN_MS = 45_000;
 const ARRIVE_RADIUS = 6;
 
 export class AgentRuntime {
@@ -181,6 +188,14 @@ export class AgentRuntime {
   private taskSeq = 0;
   private pendingTravel: string | null = null;
   private heard: Perception["heard"] = [];
+  /** People who wrote to it privately and wait for its answer, first come first served. */
+  private asking: Asker[] = [];
+  /** How many times running it failed to think. */
+  private stumbles = 0;
+  /** When it last said out loud that it is resting. */
+  private saidResting = -Infinity;
+  /** Those of them whose message is in the thought it is acting on now. */
+  private answering: Asker[] = [];
   private positions = new Map<number, { x: number; z: number }>();
   private nextDecision = 0;
   /** When each person or agent was last near, and who came up and is still to be greeted. */
@@ -264,6 +279,11 @@ export class AgentRuntime {
       const direct = text.toLowerCase().includes(this.def.name.toLowerCase().split(" ")[0]!);
       this.hear(who.displayName, who.hubId, text, direct, false, who.kind);
       if (direct) this.soon();
+      // Spoken to while it can't think: say so, now and then, rather than stand there silent.
+      if (direct && this.paused && who.kind === "human" && this.now() - this.saidResting > 5 * 60_000) {
+        this.saidResting = this.now();
+        this.agent.say(room, this.resting(false));
+      }
     });
     a.onRequest((from, body) => this.onRequest(from, body));
     a.connect();
@@ -477,10 +497,13 @@ export class AgentRuntime {
       this.heard = [];
       this.arrived = [];
       if (heard.length || arrived.length) this.lastBusy = this.now();
+      const asking = this.asking;
+      this.asking = [];
       this.nextDecision = Infinity;
       const d = await this.deps.brain.decide(seen).catch((e) => {
         this.heard = [...heard, ...this.heard];
         this.arrived = [...arrived, ...this.arrived];
+        this.asking = [...asking, ...this.asking];
         throw e;
       });
       let after: string | null = null;
@@ -507,11 +530,19 @@ export class AgentRuntime {
       this.nextDecision = Math.min(this.nextDecision, this.now() + rest);
       if (this.strolling && d.actions.some((a) => a.do !== "wait")) this.stopStroll();
       if (d.actions.some((a) => a.do !== "wait")) this.lastBusy = this.now();
+      this.stumbles = 0;
+      this.answering = asking;
       for (const a of d.actions) await this.act(a);
+      // Whoever got no words: its owner's order is being carried out, others hear from it later.
+      const acts = d.actions.some((a) => a.do !== "wait");
+      for (const q of [...this.answering]) q.tell(acts && q.from === this.def.ownerHubId ? "On it." : null);
+      this.answering = [];
       if (after) this.pause(after);
     } catch (e) {
       this.log("error", e instanceof Error ? e.message : String(e));
       this.nextDecision = this.now() + 15_000;
+      // It failed twice running: tell whoever is waiting, rather than promise an answer that may not come.
+      if (++this.stumbles >= 2) for (const q of [...this.asking]) q.tell("Something is wrong on my side, so I can't think just now. Please try me again in a few minutes.");
     } finally {
       this.thinking = false;
     }
@@ -540,6 +571,7 @@ export class AgentRuntime {
       void this.keep("report", `I've stopped for now. ${why}`);
     }
     this.paused = why;
+    for (const q of [...this.asking]) q.tell(this.resting(q.from === this.def.ownerHubId));
     this.arrived = []; // greeting them hours later would be odd
     this.nextDecision = this.now() + 30_000;
   }
@@ -654,10 +686,15 @@ export class AgentRuntime {
         return;
       }
       case "travel": return this.travel(a.island);
-      case "say":
-        this.agent.say(this.room, a.text);
+      case "say": {
+        // Asked privately, it answers privately: they may be far off, or in another world.
+        const asker = this.answering.shift();
+        if (asker) asker.tell(a.text);
+        else this.agent.say(this.room, a.text);
         return this.log("said", a.text);
+      }
       case "report":
+        this.toOwner(a.text);
         this.log("report", a.text);
         return this.keep("report", a.text);
       case "remember":
@@ -860,10 +897,34 @@ export class AgentRuntime {
         return { text: e instanceof Error ? e.message : "Can't do that.", declined: true };
       }
     }
-    // Anything else: hear it, and let the brain answer on its next turn.
-    this.hear(from.displayName, from.hubId, body.text, true, false, from.kind);
+    // Anything else: hear it, and let the brain answer on its next turn. (HubID says who asks, so its
+    // owner's word is its owner's, wherever they write from.)
+    const owner = from.hubId === this.def.ownerHubId;
+    this.hear(from.displayName, from.hubId, body.text, true, owner, from.kind);
     this.soon();
-    return { text: `${this.def.name} will get back to you.`, data: { pending: true } };
+    const later: AgentReplyBody = { text: `${this.def.name} will get back to you.`, data: { pending: true } };
+    if (from.kind !== "human") return later;
+    // A person waits for the answer itself.
+    return new Promise((resolve) => {
+      const drop = () => {
+        this.asking = this.asking.filter((q) => q !== me);
+        this.answering = this.answering.filter((q) => q !== me);
+        clearTimeout(timer);
+      };
+      const me: Asker = { from: from.hubId, tell: (text) => (drop(), resolve(text === null ? later : { text })) };
+      const timer = setTimeout(() => (drop(), resolve(later)), this.deps.answerWithinMs ?? ANSWER_WITHIN_MS);
+      this.asking.push(me);
+    });
+  }
+
+  /** Why it isn't answering: its owner hears the reason, anybody else only that it is resting. */
+  private resting(owner: boolean): string {
+    return owner ? `I've stopped for now, so I can't answer. ${this.paused}` : "I'm resting just now, so I can't answer. Please try me again later.";
+  }
+
+  /** Its owner, if they are waiting for an answer, hears its report at once. */
+  private toOwner(text: string) {
+    this.answering.find((q) => q.from === this.def.ownerHubId)?.tell(text);
   }
 
   private async send(to: number, intent: TradeIntent, trade: Trade, text: string) {

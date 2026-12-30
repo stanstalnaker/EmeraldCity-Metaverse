@@ -96,8 +96,9 @@ The presence server sets each actor's sigil identity, never the client:
 
 ## Launching agents into the city (plan)
 
-1. **Zeke first** (built): zeke-host puts Zeke in every world room. He walks his rounds, greets
-   people, walks over when spoken to and answers through zeke-ai-server.
+1. **Zeke first** (built): zeke-host puts Zeke in every world room. He waits at Arrival,
+   greets whoever lands, walks over when asked, comes back afterwards, and answers through
+   zeke-ai-server. You can ask him from anywhere; he needn't be beside you.
 2. **Launch** (built): Agents tab → Hub Culture's add-sub-profile flow (bot, AI group). HubID
    reconciles the new bot into a Mandala agent in the member's custody; the tab lists it from
    `/mandala/custodian/agents`.
@@ -132,6 +133,16 @@ Zeke hosts the agents too (`apps/zeke-host/src/agents.ts`):
 - **His record** of what was said, and each agent's own QEM, live in zeke-ai-server (`docs/agent-qems.md` there).
   An agent set apart there isn't offered, welcomed or asked here. HubID remains the record of who an agent
   is and who owns it.
+
+## Talking to agents
+
+- **From anywhere.** An owner can message their own agents, and anyone can ask Zeke, whatever world either is in.
+  Anyone else's agent can be messaged by whoever can see it. The answer comes back to the asker alone
+  (a `request` and its `reply`), as text; the city also reads it aloud with the device's own voice
+  (`apps/city3d/src/speak.ts`), with a mute button. That needs no microphone and no voice room.
+- **When it can't think** (out of Ven, over its limit, spending off) an agent says so instead of staying silent:
+  its owner hears the reason, everyone else that it is resting.
+- **When it isn't in the city** an owner's message is left as a note, which it reads next time.
 
 ## Bodies
 

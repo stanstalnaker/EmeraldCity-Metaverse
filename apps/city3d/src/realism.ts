@@ -152,6 +152,8 @@ export function setupRealism(scene: Scene, camera: Camera, engineKind: "webgpu" 
     ssao.totalStrength = 1.1;
     ssao.samples = 16;
     ssao.maxZ = 400;
+    // Glass has no contact shadows. Counted in (WebGPU's route does by default), it shades itself black.
+    if (scene.geometryBufferRenderer) scene.geometryBufferRenderer.renderTransparentMeshes = false;
   } catch (err) {
     console.warn("SSAO unavailable", err);
   }

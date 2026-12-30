@@ -3,7 +3,7 @@ import type { CityAgent } from "@emerald-city/agents";
 import { buildCityContext, ZekeError, type ZekeAnswer, type ZekeAsk, type ZekeClient } from "@emerald-city/zeke-client";
 import { travelMode, type TravelRequest } from "@emerald-city/agents";
 import { takeAsk, type ZekeAgents } from "./agents";
-import type { ZekeRounds } from "./rounds";
+import { NEAR_M, type ZekeRounds } from "./rounds";
 
 export interface ZekeHostOptions {
   /** CityAgent connected with Zeke's own HubID agent token. */
@@ -18,7 +18,7 @@ export interface ZekeHostOptions {
   /** Minimum gap between greetings to the same person in the same room. */
   greetEveryMs?: number;
   now?: () => number;
-  /** Zeke walking the world rooms (see rounds.ts); without it he stays put. */
+  /** Zeke's body in the world rooms (see rounds.ts); without it he stays put. */
   rounds?: ZekeRounds;
   /** Zeke with the other agents (agents.ts): without it he can't pass anything on to them. */
   agents?: ZekeAgents;
@@ -48,7 +48,7 @@ export function startZekeHost(o: ZekeHostOptions): { stop: () => void } {
   const greetEvery = o.greetEveryMs ?? 60 * 60_000;
   const threads = new Map<string, { id: string; at: number }>();
   const greeted = new Map<string, number>();
-  /** People who just arrived in a world: Zeke walks over to meet them once he sees where they are. */
+  /** People who just arrived in a world: Zeke turns to them once he sees where they are. */
   const arriving = new Map<string, number>();
   const retryDelay = o.retryDelayMs ?? 700;
   const answerWithin = o.answerWithinMs ?? 40_000;
@@ -151,8 +151,9 @@ export function startZekeHost(o: ZekeHostOptions): { stop: () => void } {
   };
 
   agent.onRequest(async (from: Actor, body: AgentRequestBody): Promise<AgentReplyBody> => {
-    // Asked from the world (the Ask Zeke box): go to them while answering, however far away they are.
-    if (from.kind === "human" && body.room) o.rounds?.attend(body.room, from.hubId, { maxDistance: Infinity, spoken: true });
+    // He answers from where he is, however far away they are. He comes over if they ask him to (his brain's
+    // walk tag); beside them, he turns to them.
+    if (from.kind === "human" && body.room) o.rounds?.attend(body.room, from.hubId, { maxDistance: NEAR_M, spoken: true });
     if (from.kind === "agent" && o.agents) {
       // What he was waiting to hear from it. If it asks something as well, he answers that too.
       if (o.agents.answered(from, body.text) && !body.text.includes("?")) return { text: "Thank you." };
@@ -193,7 +194,7 @@ export function startZekeHost(o: ZekeHostOptions): { stop: () => void } {
       arriving.set(key, now());
       const where = o.rounds?.whereIs(room);
       const name = o.worldNames?.[room] ?? "the city";
-      agent.say(room, `Welcome to ${name}, ${who.displayName}. I'm Zeke${where ? `, ${where}` : ""}. Say "Zeke" with your question, or click me.`);
+      agent.say(room, `Welcome to ${name}, ${who.displayName}. I'm Zeke${where ? `, ${where}` : ""}. Ask me anything in the Zeke chat, wherever you are, and I'll come if you want me to.`);
       return;
     }
     const property = await propertyFor(room);
@@ -207,7 +208,7 @@ export function startZekeHost(o: ZekeHostOptions): { stop: () => void } {
     const goesOn = followsUp(room, from, text);
     talking.delete(room); // whoever speaks next, the last exchange is over
     if (!goesOn && !/\bzeke\b/i.test(text)) return;
-    o.rounds?.attend(room, from.hubId, { maxDistance: Infinity, spoken: true });
+    o.rounds?.attend(room, from.hubId, { maxDistance: NEAR_M, spoken: true });
     try {
       const reply = await askZeke(from, text, room);
       if (reply) {
@@ -225,8 +226,8 @@ export function startZekeHost(o: ZekeHostOptions): { stop: () => void } {
     const at = arriving.get(key);
     if (at === undefined) return;
     arriving.delete(key);
-    // Come and meet them (if they're within walking distance and it was a fresh arrival).
-    if (now() - at < 60_000) o.rounds?.attend(room, hubId);
+    // Turn to them, if they arrived beside him.
+    if (now() - at < 60_000) o.rounds?.attend(room, hubId, { maxDistance: NEAR_M });
   };
   const onLeft = (room: string, hubId: number) => {
     arriving.delete(`${room}|${hubId}`);

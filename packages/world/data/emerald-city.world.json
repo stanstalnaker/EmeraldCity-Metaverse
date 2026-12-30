@@ -206,9 +206,9 @@
    "id": "nightclub",
    "file": "models/nightclub.babylon",
    "anchor": {
-    "x": -269,
+    "x": -687,
     "y": 4,
-    "z": 534
+    "z": 255
    },
    "radius": 555
   },

@@ -108,7 +108,7 @@ describe("the body API", () => {
 });
 
 describe("meeting arrivals", () => {
-  it("walks over to someone who just arrived in a world, once he sees where they are", async () => {
+  it("turns to someone who just arrived beside him, once he sees where they are", async () => {
     const { EventEmitter } = await import("node:events");
     const { startZekeHost } = await import("./host");
     const { rounds, run } = setup();
@@ -124,8 +124,8 @@ describe("meeting arrivals", () => {
     run(30);
     agent.emit("joined", "world:emerald-city", human);
     expect(said[0]).toMatch(/Welcome to the city, Stan/);
-    agent.emit("moved", "world:emerald-city", 7, { local: { x: 120, y: 0, z: 391 } });
-    run(5);
+    agent.emit("moved", "world:emerald-city", 7, { local: { x: 70, y: 0, z: 391 } });
+    run(8);
     expect(rounds.whereIs("world:emerald-city")).toBe("with Stan");
   });
 });

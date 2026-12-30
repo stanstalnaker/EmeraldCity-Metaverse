@@ -223,8 +223,8 @@ export function setupServices(o: {
   here: () => PersonHere[];
   /** Stand next to someone in this world. */
   goTo: (hubId: number) => boolean;
-  /** Open a private conversation with someone here. */
-  message?: (hubId: number) => void;
+  /** Open a private conversation with someone here, or with an agent of yours wherever it is. */
+  message?: (hubId: number, mine?: string) => void;
   /** Where member pages live (hubculture.city on beta). */
   siteUrl: string;
   gateUrl: string | null;
@@ -494,7 +494,7 @@ export function setupServices(o: {
       <span class="avatar${kind === "agent" ? " agent" : ""}">${picture ? `<img src="${esc(picture)}" alt="">` : esc(initials(name))}</span>
       <span class="who"><b>${esc(name)}</b><small>${kind === "agent" ? '<i class="ai">AI</i> ' : ""}${esc(note)}</small></span>
       ${canGo ? `<button class="btn mini" data-act="go">Go to</button>` : ""}
-      ${canGo && o.message && tab === "here" ? `<button class="btn mini" data-act="dm">Message</button>` : ""}
+      ${o.message && (mine || canGo) ? `<button class="btn mini" data-act="dm">Message</button>` : ""}
       ${world ? `<a class="btn mini" href="?world=${encodeURIComponent(world)}&meet=${id}">Go to</a>` : ""}
       ${mine ? `<button class="btn mini" data-act="brief">${briefOpen === id ? "Close" : "Brief"}</button>` : ""}
       ${kind === "human" ? `<button class="btn mini ven" data-act="ven">Send Ven</button>` : ""}
@@ -532,7 +532,7 @@ export function setupServices(o: {
     if (b.dataset.act === "brief") return void openBrief(id);
     if (b.dataset.act === "dm") {
       show("people", false);
-      return void o.message?.(id);
+      return void o.message?.(id, agents?.items.find((a) => a.id === id)?.name);
     }
     if (b.dataset.act === "go") {
       if (o.goTo(id)) show("people", false);
