@@ -227,6 +227,8 @@ export interface GeneratedCity {
 /** The Hello World conference hall (hello-world.ai), built in code: apps/city3d/src/hello. */
 export interface Hall {
   id: string;
+  /** Its property on hubculture.city (HubID pavilion): links to that property arrive at the hall. */
+  pavilionId?: number;
   label: string;
   position: [number, number, number];
   rotationY: number;
@@ -278,7 +280,14 @@ export interface WorldManifest {
 /** Spawn for a property, falling back to the world default. */
 export function spawnFor(world: WorldManifest, pavilionId?: string | number | null): Spawn {
   if (pavilionId === undefined || pavilionId === null) return world.defaultSpawn;
-  return world.spawns[String(pavilionId)] ?? world.defaultSpawn;
+  return world.spawns[String(pavilionId)] ?? hallSpawn(world, pavilionId) ?? world.defaultSpawn;
+}
+
+/** Outside the hall a property owns, or null: the same spot as its "Go to" destination. */
+export function hallSpawn(world: WorldManifest, pavilionId: string | number): Spawn | null {
+  const hall = world.halls?.find((h) => h.pavilionId !== undefined && String(h.pavilionId) === String(pavilionId));
+  const spot = hall && world.teleports.find((t) => t.id === `hub-${hall.id}`);
+  return spot ? { position: spot.position, rotationY: spot.rotationY ?? 0 } : null;
 }
 
 /** Models that should be loaded for a viewer at `at` (always-loaded models included). */

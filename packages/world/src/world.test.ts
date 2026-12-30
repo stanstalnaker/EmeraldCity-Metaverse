@@ -24,6 +24,12 @@ describe("Emerald City manifest (imported from the legacy scene)", () => {
     expect(spawnFor(w, null)).toEqual(w.defaultSpawn);
   });
 
+  it("brings the Conference Center's property link to the hall", () => {
+    const outside = w.teleports.find((t) => t.label === "Emerald City Conference Center")!;
+    expect(spawnFor(w, "273")).toEqual({ position: outside.position, rotationY: outside.rotationY });
+    expect(w.spawns["273"]).toBeUndefined(); // one marker on the map, not two
+  });
+
   it("binds screens to property zones so owners' uploads appear in-world", () => {
     const btg = screensForProperty(w, 209);
     expect(btg.length).toBeGreaterThan(10);

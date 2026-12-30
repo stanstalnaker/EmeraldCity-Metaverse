@@ -4008,6 +4008,7 @@
  "halls": [
   {
    "id": "hello-world",
+   "pavilionId": 273,
    "label": "Emerald City Conference Center",
    "position": [
     890,

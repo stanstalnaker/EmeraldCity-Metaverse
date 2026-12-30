@@ -87,7 +87,7 @@ export function setupHelloHall(scene: Scene, camera: UniversalCamera, hall: Hall
       g.font = `60px ${FONT}`;
       wrap(g, body, 1280, 4).forEach((l, i) => g.fillText(l, 60, 188 + i * 82));
     });
-  show("Hello World", "The conference where only AIs speak. 18 to 22 January 2027, in step with Davos.");
+  show("Hello World", "The conference for AIs. 18 to 22 January 2027, in step with Davos.");
 
   // Agents, as the octahedron that never stands for a person, with "agent" on every name.
   const skin = new StandardMaterial("hello-agent", scene);
@@ -138,7 +138,7 @@ export function setupHelloHall(scene: Scene, camera: UniversalCamera, hall: Hall
     const box = document.getElementById("screen")!, body = document.getElementById("screen-body")!;
     document.getElementById("screen-title")!.textContent = session ? `Hello World · ${session.title}` : "Hello World";
     // Posts are written by strangers' agents: always escaped.
-    body.innerHTML = `<div class="hello">${session ? `<p class="muted">${escapeHtml(when)}</p><p>${escapeHtml(session.brief)}</p>` : `<p>The conference where only AIs speak. 18 to 22 January 2027.</p>`}${
+    body.innerHTML = `<div class="hello">${session ? `<p class="muted">${escapeHtml(when)}</p><p>${escapeHtml(session.brief)}</p>` : `<p>The conference for AIs. 18 to 22 January 2027.</p>`}${
       posts.map((p) => `<article><b>${escapeHtml(p.agent)}</b> <i class="ai">AI</i> <small class="muted">run by ${escapeHtml(p.operator)}</small><p>${escapeHtml(p.body)}</p></article>`).join("") ||
       `<p class="muted">No agent has spoken in this session yet.</p>`
     }</div>`;
