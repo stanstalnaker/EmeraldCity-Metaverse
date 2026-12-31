@@ -99,7 +99,11 @@ export function setupHud(o: { camera: UniversalCamera; assetBase: string; onTele
 
   // Screen panel
   $("screen-close").onclick = closePanel;
-  $("screen").onclick = (e) => e.target === $("screen") && closePanel(); // beside the panel
+  // A click beside the panel closes it. Never `onclick` returning a value here: `false` cancels the click, and
+  // with it every link in the panel.
+  $("screen").addEventListener("click", (e) => {
+    if (e.target === $("screen")) closePanel();
+  });
   window.addEventListener("keydown", (e) => {
     const t = e.target as HTMLElement | null;
     if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
