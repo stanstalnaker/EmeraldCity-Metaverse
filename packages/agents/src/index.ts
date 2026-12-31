@@ -86,7 +86,7 @@ export class CityAgent extends EventEmitter<AgentEvents> {
       const delay = this.opts.reconnectMs ?? 3_000;
       if (!this.closed && delay > 0) setTimeout(() => this.connect(), delay);
     });
-    ws.on("error", (err) => this.emit("error", "socket", err.message));
+    ws.on("error", (err) => this.trouble("socket", err.message));
     return this;
   }
 
@@ -160,6 +160,12 @@ export class CityAgent extends EventEmitter<AgentEvents> {
     return [...(this.members.get(room)?.values() ?? [])];
   }
 
+  /** Tell whoever listens for "error". Node throws when nobody does, which would stop every agent in the process. */
+  private trouble(code: string, message: string): void {
+    if (this.listenerCount("error")) this.emit("error", code, message);
+    else console.warn(`[${code}] ${message}`);
+  }
+
   private send(m: ClientMessage): void {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(m));
   }
@@ -168,7 +174,7 @@ export class CityAgent extends EventEmitter<AgentEvents> {
     switch (m.t) {
       case "welcome":
         if (m.self.kind !== "agent") {
-          this.emit("error", "not_agent", "token belongs to a human profile; agents need their own HubID sub-profile");
+          this.trouble("not_agent", "token belongs to a human profile; agents need their own HubID sub-profile");
           return this.close();
         }
         this.self = m.self;
@@ -211,7 +217,7 @@ export class CityAgent extends EventEmitter<AgentEvents> {
           this.pending.delete(m.id);
           return p.reject(new AgentRequestError(m.code, m.message));
         }
-        return void this.emit("error", m.code, m.message);
+        return void this.trouble(m.code, m.message);
       }
     }
   }
@@ -224,7 +230,7 @@ export class CityAgent extends EventEmitter<AgentEvents> {
         reply = await this.requestHandler(from, body);
       } catch (err) {
         reply = { text: "Sorry, I couldn't help with that right now.", declined: true };
-        this.emit("error", "handler", err instanceof Error ? err.message : String(err));
+        this.trouble("handler", err instanceof Error ? err.message : String(err));
       }
     }
     this.send({ t: "reply", to: from.hubId, id, body: { ...reply, text: reply.text.slice(0, 2_000) } });

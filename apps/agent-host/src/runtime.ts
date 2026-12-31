@@ -174,6 +174,8 @@ const STROLL_M = 5;
 /** Somebody waiting for a private answer; null tells them it will come later. */
 interface Asker { from: number; tell: (text: string | null) => void }
 
+/** Note the same connection trouble again only after this long. */
+const TROUBLE_AGAIN_MS = 10 * 60_000;
 const TICK_MS = 200;
 /** How long somebody who writes to it privately waits for the answer. Shorter than the city's own wait (direct.ts). */
 const ANSWER_WITHIN_MS = 45_000;
@@ -258,6 +260,8 @@ export class AgentRuntime {
   private boardWrites: { at: number; reply: boolean }[] = [];
   private proposals: { at: number; text: string }[] = [];
   private stats: DayStats;
+  /** The last connection trouble noted, so one that repeats every few seconds doesn't fill the log. */
+  private trouble: { why: string; at: number } | null = null;
 
   constructor(public def: AgentDef, private readonly deps: RuntimeDeps) {
     this.now = deps.now ?? Date.now;
@@ -306,6 +310,13 @@ export class AgentRuntime {
         this.saidResting = this.now();
         this.agent.say(room, this.resting(false));
       }
+    });
+    // Someone left before our answer, or presence is restarting (the agent reconnects by itself): note it and carry on.
+    a.on("error", (code, message) => {
+      const why = message || code, t = this.now();
+      if (this.trouble?.why === why && t - this.trouble.at < TROUBLE_AGAIN_MS) return;
+      this.trouble = { why, at: t };
+      this.log("error", `City connection: ${why}`);
     });
     a.onRequest((from, body) => this.onRequest(from, body));
     a.connect();
