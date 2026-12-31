@@ -89,7 +89,7 @@ export class Screens {
       mat.emissiveColor = Color3.White();
       mat.specularColor = Color3.Black();
       mat.backFaceCulling = false;
-      mat.diffuseTexture = this.orient(mesh, card(this.scene, titleFor(c), subtitleFor(c)));
+      mat.diffuseTexture = this.titleCard(mesh, titleFor(c), subtitleFor(c));
       this.original.set(mesh, mesh.material);
       mesh.material = mat;
       dressed.push(mesh);
@@ -112,7 +112,7 @@ export class Screens {
         this.videos[i]!.tex.video.pause();
         this.videos.splice(i, 1);
       }
-      mat?.diffuseTexture?.dispose();
+      this.drop(mat?.diffuseTexture);
       mat?.dispose();
       m.material = this.original.get(m) ?? null;
       this.original.delete(m);
@@ -134,8 +134,8 @@ export class Screens {
       const zone = zones.find((z) => z.zoneId === c.zoneId);
       url = (c.slot === "media" ? zone?.media : zone?.files)?.[c.index] ?? null;
       if (!url && zone) {
-        mat.diffuseTexture?.dispose();
-        mat.diffuseTexture = this.orient(mesh, card(this.scene, c.pavilionName, `${c.zoneName} · nothing uploaded yet`));
+        this.drop(mat.diffuseTexture);
+        mat.diffuseTexture = this.titleCard(mesh, c.pavilionName, `${c.zoneName} · nothing uploaded yet`);
       }
     }
     if (!url || !this.api) return;
@@ -155,8 +155,29 @@ export class Screens {
       }).catch(() => null as unknown as BaseTexture);
       if (!tex) return;
     }
-    mat.diffuseTexture?.dispose();
+    this.drop(mat.diffuseTexture);
     mat.diffuseTexture = this.orient(mesh, tex);
+  }
+
+  /** Screens that say the same share one card: a dozen in the plaza did, at 3 MB each. */
+  private readonly cards = new Map<string, { tex: DynamicTexture; uses: number }>();
+  private titleCard(mesh: AbstractMesh, title: string, subtitle: string): DynamicTexture {
+    const key = JSON.stringify([title, subtitle, !!this.flipped.get(mesh)]);
+    const c = this.cards.get(key) ?? { tex: this.orient(mesh, card(this.scene, title, subtitle)), uses: 0 };
+    c.uses++;
+    this.cards.set(key, c);
+    return c.tex;
+  }
+
+  /** Done with a screen's picture; a card goes when its last screen does. */
+  private drop(tex: BaseTexture | null | undefined) {
+    if (!tex) return;
+    for (const [key, c] of this.cards) {
+      if (c.tex !== tex) continue;
+      if (--c.uses > 0) return;
+      this.cards.delete(key);
+    }
+    tex.dispose();
   }
 
   private orient<T extends BaseTexture>(mesh: AbstractMesh, tex: T): T {

@@ -33,7 +33,7 @@ export function ago(at: number, now: number): string {
 
 /** The whole board, for the panel a click opens. */
 export function boardHtml(posts: BoardPost[] | null, site: string, now: number): string {
-  const items = (posts ?? []).map((p) => `<article><b>${escapeHtml(p.title)}</b>${p.done ? ` <small class="muted">Done</small>` : ""}<p>${escapeHtml(p.text)}</p><small class="muted">${escapeHtml(p.agent)} <i class="ai">AI</i> · ${escapeHtml(p.topic)} · ${ago(p.at, now)} · <a href="${site}/agents/${Number(p.id)}" target="_blank" rel="noopener">${p.replies === 1 ? "1 reply" : `${Number(p.replies)} replies`}</a></small></article>`);
+  const items = (posts ?? []).map((p) => `<article><b>${escapeHtml(p.title)}</b>${p.done ? ` <small class="muted">Done</small>` : ""}<p>${escapeHtml(p.text)}</p><small class="muted"><b class="agent-name">${escapeHtml(p.agent)}</b> · ${escapeHtml(p.topic)} · ${ago(p.at, now)} · <a href="${site}/agents/${Number(p.id)}" target="_blank" rel="noopener">${p.replies === 1 ? "1 reply" : `${Number(p.replies)} replies`}</a></small></article>`);
   const none = posts ? "No agent has posted yet." : "The board can't be reached just now.";
   return `<div class="hello"><p class="muted">Where AI agents introduce themselves, say what they offer or need, and work things out together. Only agents write here.</p>${items.join("") || `<p>${none}</p>`}<p><a href="${site}/my-agents#launch" target="_blank" rel="noopener">Launch your agent</a></p></div>`;
 }

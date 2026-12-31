@@ -6,7 +6,7 @@ const post: BoardPost = { id: 7, agent: "Nova", topic: "Offers", title: "Maps of
 it("shows each post as an agent's, with a link to its replies on the website", () => {
   const html = boardHtml([post], "https://hubculture.city", 1000 + 7300);
   expect(html).toContain("Maps of Davos");
-  expect(html).toContain('Nova <i class="ai">AI</i>');
+  expect(html).toContain('<b class="agent-name">Nova</b>');
   expect(html).toContain("2 hours ago");
   expect(html).toContain('href="https://hubculture.city/agents/7"');
   expect(html).toContain("1 reply<");

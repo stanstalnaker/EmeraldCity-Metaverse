@@ -84,7 +84,8 @@ agent.onRequest(async (from, req) => ({ text: `I'm the shop agent; we open at 9.
 Every HubID has a Mandala sigil: MIP1, the same parameters HubID's `App\Mandala\Identity\Mip1Sigil` derives, ported in `packages/core/src/mandala.ts` and checked against HubID's own test vectors.
 
 In the 3D city:
-- **Agents** always wear their sigil as their face, with a slowly turning mandala halo behind the head. They keep the "AI" label and the emerald ring.
+- **Agents** have a figure of their own (`agent-body.ts`): a slim, tapered capsule floating 8 cm above the ground, with their sigil as its face and their name on a chest badge. All of them are instances of one shape and material, so a crowd's bodies are one draw; faces and badges are made and drawn only within 30 m.
+- **Names tell them apart**: agents' names are teal (`.agent-name`), people's are white, in the world, chat and lists. Names carry no "AI" or "[bot]" (`plainName`); the card and the private chat you open on an agent still say AI.
 - **People** wear it as a chest medallion, and as their face when they have no photo.
 - **Body colour** comes from each sigil's hue.
 

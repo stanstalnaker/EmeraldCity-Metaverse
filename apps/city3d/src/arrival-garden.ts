@@ -269,6 +269,7 @@ export function dressArrival(scene: Scene, legacy: AbstractMesh[], signs: Map<st
     m.backFaceCulling = !o.both;
     m.twoSidedLighting = !!o.both;
     m.indexOfRefraction = 1.45;
+    m.maxSimultaneousLights = 6; // or the warm light on the leaf depends on which model loads first
     own.push(m);
     glows.push({ m, day: o.glow[0], golden: o.glow[1], night: o.glow[2] });
     return m;

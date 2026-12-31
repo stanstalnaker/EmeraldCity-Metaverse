@@ -220,7 +220,8 @@
     "y": 4,
     "z": 850
    },
-   "radius": 1110
+   "radius": 1110,
+   "glb": true
   }
  ],
  "screens": [

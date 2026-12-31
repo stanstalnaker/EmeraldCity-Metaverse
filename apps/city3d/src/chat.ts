@@ -17,10 +17,18 @@ export const chatChannel = () => channel;
 export const chatOpen = () => $("chat").classList.contains("open");
 
 /** Show one line. System lines belong to both conversations unless a channel is given. */
-export function chatLine(text: string, kind: LineKind = "system", to?: Channel) {
+/** Whose line it is: agents' names have their own colour. */
+export interface Speaker { name: string; kind: "human" | "agent" }
+
+export function chatLine(text: string, kind: LineKind = "system", to?: Channel, by?: Speaker) {
   const el = document.createElement("div");
   el.className = `line ${kind}`;
-  el.textContent = text;
+  if (by) {
+    const b = document.createElement("b");
+    b.className = by.kind === "agent" ? "agent-name" : "";
+    b.textContent = by.name;
+    el.append(b, `: ${text}`);
+  } else el.textContent = text;
   const ch = to ?? (kind === "system" ? null : kind === "zeke" ? "zeke" : "everyone");
   if (ch) el.dataset.channel = ch;
   const box = $("chat-log");

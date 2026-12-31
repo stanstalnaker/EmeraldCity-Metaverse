@@ -27,7 +27,8 @@ import { buildLandscape, furnish, furnished } from "./landscape";
 import { People } from "./people";
 import { setupHelloHall } from "./hello";
 import { groundAt } from "./hello/shape";
-import { chooseQuality, chosenQuality, keepSharp, rememberAutoLight, runBenchmark, savedQuality, startPerfOverlay, skipSpecks } from "./perf";
+import { guardVisit } from "./crash-guard";
+import { chooseQuality, limitTextures, chosenQuality, keepSharp, rememberAutoLight, runBenchmark, savedQuality, startPerfOverlay, skipSpecks } from "./perf";
 import { setupNear } from "./near";
 import { hush, speak } from "./speak";
 import { chatLine, chatOffline, onSend, openChat, setupChat } from "./chat";
@@ -92,7 +93,9 @@ async function main() {
   const t0 = performance.now();
   let readyAt: number | null = null;
   const { engine, kind } = await createEngine(canvas);
-  const q = chooseQuality(params.get("quality") ?? savedQuality());
+  const crashes = guardVisit();
+  const q = chooseQuality(params.get("quality") ?? savedQuality(), crashes);
+  limitTextures(engine, q.textures);
   const sharpness = keepSharp(engine, q);
   const scene = new Scene(engine);
   scene.collisionsEnabled = true;
@@ -130,6 +133,8 @@ async function main() {
           : {}),
       });
 
+  if (q.quality === "low") look.lighten?.();
+
   if (world.environment?.fog !== undefined && !legacyLook) scene.fogDensity = world.environment.fog;
   if (world.terrain && !legacyLook) {
     // Snow and open valleys: a little more sky light than the city.
@@ -164,7 +169,15 @@ async function main() {
   if (world.villas?.length) look.adopt(buildVillas(scene, world.villas));
   let mapTown: OsmTown | null = null;
   // The Hello World conference hall, among its palms.
-  if (!legacyLook) for (const h of world.halls ?? []) setupHelloHall(scene, camera, h, (m) => look.adopt(m), q.quality === "low" ? 85 : q.quality === "medium" ? 150 : 220);
+  // On phones it is built when you come near: it stands a kilometre from the plaza and paints some 60 MB of pictures.
+  const halls = legacyLook ? [] : [...(world.halls ?? [])], HALL_NEAR = q.quality === "low" ? 600 : Infinity;
+  const hallsNear = (x: number, z: number) => {
+    for (const h of halls.filter((h) => Math.hypot(h.position[0] - x, h.position[2] - z) < HALL_NEAR)) {
+      halls.splice(halls.indexOf(h), 1);
+      setupHelloHall(scene, camera, h, (m) => look.adopt(m), q.quality === "low" ? 85 : q.quality === "medium" ? 150 : 220);
+    }
+  };
+  hallsNear(camera.position.x, camera.position.z);
   const siteUrl = (import.meta.env.VITE_SITE_URL as string | undefined) ?? "https://beta.hubculture.city";
   const agentBoard = !legacyLook && world.agentBoard ? setupAgentBoard(scene, camera, world.agentBoard, siteUrl) : null;
   if (agentBoard) look.adopt(agentBoard.meshes);
@@ -188,6 +201,7 @@ async function main() {
   };
   /** Everything around a point, built now: before the first frame and before each arrival. */
   const readyAround = (x: number, z: number) => {
+    hallsNear(x, z);
     groundTiles?.preload(x, z);
     town?.preload(x, z);
     plants?.update(x, z);
@@ -354,6 +368,7 @@ async function main() {
     }
   setInterval(() => {
     streamer.update(camera.position);
+    hallsNear(camera.position.x, camera.position.z);
     // Safety net: if you ever fall out of the world, return to the spawn point.
     if (camera.position.y < -150) {
       camera.position.set(spawn.position.x, spawn.position.y + 1.7, spawn.position.z);
@@ -389,8 +404,8 @@ async function main() {
     }
     canvas.style.cursor = "pointer";
     hint.innerHTML = thing ? `<b>${esc(thing.label)}</b> <small class="muted">click to open</small>` : who === "zeke"
-      ? `<b>Zeke</b> <i class="ai">AI</i> <small class="muted">click to ask</small>`
-      : `<b>${esc(a!.displayName)}</b> ${a!.kind === "agent" ? `<i class="ai">AI</i>` : ""} <small class="muted">click to message</small>`;
+      ? `<b class="agent-name">Zeke</b> <small class="muted">click to ask</small>`
+      : `<b${a!.kind === "agent" ? ` class="agent-name"` : ""}>${esc(a!.displayName)}</b> <small class="muted">click to message</small>`;
     hint.style.left = `${e.clientX + 14}px`;
     hint.style.top = `${e.clientY + 16}px`;
     hint.classList.add("open");
@@ -805,6 +820,7 @@ async function main() {
       chatLine("The city was running slowly here, so Light mode is now on. You can change it in Settings.");
     } : undefined);
   }
+  if (crashes) chatLine("This device ran short of memory last time, so the city is in its lightest mode.");
   (window as unknown as { __ready: boolean }).__ready = true;
 }
 

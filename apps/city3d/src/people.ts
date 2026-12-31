@@ -10,11 +10,14 @@ import {
   Texture,
   TransformNode,
   Vector3,
+  type AbstractMesh,
   type Scene,
   type UniversalCamera,
 } from "./babylon";
-import { deriveSigil, rooms, type Actor, type CallAction, type ClientMessage, type Position, type ServerMessage } from "@emerald-city/core";
+import type { chatLine } from "./chat";
+import { deriveSigil, plainName, rooms, type SigilParams, type Actor, type CallAction, type ClientMessage, type Position, type ServerMessage } from "@emerald-city/core";
 import { standBy } from "./stand";
+import { agentBadge, agentBody, agentFace, FACE_SEEN, paint } from "./agent-body";
 import { mandalaTexture, sigilColour } from "./mandala-art";
 
 /**
@@ -34,7 +37,7 @@ export interface PeopleOptions {
   token: string;
   /** Where Zeke stands (the arrival point). */
   hostPosition: Vector3;
-  log: (line: string, kind?: "chat" | "system" | "zeke") => void;
+  log: typeof chatLine;
   /** Voice couldn't start (e.g. the server has no voice set up): reset the Voice button. */
   onVoiceOff?: () => void;
   /** A private message to or from us (`from` is the verified sender). */
@@ -47,12 +50,14 @@ interface Avatar {
   actor: Actor;
   root: TransformNode;
   target: Vector3;
+  /** Where they said they are. */
+  said?: { x: number; y: number; z: number };
   heading: number;
   /** False until we hear where they are (they just arrived, or their tab is in the background): not drawn yet. */
   placed: boolean;
   bubble?: { mesh: Mesh; until: number };
-  /** Their name, over their head. */
-  label?: Mesh;
+  /** Their name, over their head (people; agents wear a badge). */
+  label?: Mesh | null;
   /** We are standing in them, so they are not drawn. */
   inside?: boolean;
   audio?: { panner: PannerNode };
@@ -68,6 +73,8 @@ export class People {
   private self: Actor | null = null;
   private readonly avatars = new Map<number, Avatar>();
   private readonly room: string;
+  private settledAt = 0;
+  private settling = 0;
   private lastSent = { at: 0, x: NaN, y: NaN, z: NaN, h: NaN };
   private pending = new Map<string, (text: string, away?: boolean) => void>();
   private audioCtx: AudioContext | null = null;
@@ -179,7 +186,7 @@ export class People {
     ws.onopen = () => {
       openedAt = performance.now();
     };
-    ws.onmessage = (e) => this.onMessage(JSON.parse(String(e.data)) as ServerMessage);
+    ws.onmessage = (e) => this.onMessage(JSON.parse(String(e.data), (k, v) => (k === "displayName" ? plainName(v) : v)) as ServerMessage);
     ws.onclose = () => {
       for (const id of [...this.avatars.keys()]) this.remove(id);
       // Back off only when connections keep failing; a connection that lasted a while resets it.
@@ -201,7 +208,7 @@ export class People {
         // Join only once the server knows who we are (it may be checking the token with HubID).
         this.send({ t: "join", room: this.room });
         if (this.outage) this.o.log("Reconnected.", "system");
-        else if (!this.self) this.o.log(`Connected as ${m.self.displayName}${m.self.kind === "agent" ? " (agent)" : ""}.`, "system");
+        else if (!this.self) this.o.log(`Connected as ${m.self.displayName}.`, "system");
         this.self = m.self;
         this.outage = false;
         break;
@@ -219,7 +226,7 @@ export class People {
       case "joined":
         if (m.room === this.room && m.actor.hubId !== this.self?.hubId) {
           this.upsert(m.actor);
-          this.o.log(`${m.actor.displayName}${m.actor.kind === "agent" ? " (agent)" : ""} arrived.`, "system");
+          this.o.log(`${m.actor.displayName} arrived.`, "system");
         }
         break;
       case "left":
@@ -228,7 +235,7 @@ export class People {
       case "moved": {
         const a = this.avatars.get(m.hubId);
         if (a && m.pos.local) {
-          a.target.set(m.pos.local.x, this.footing(a.actor, m.pos.local.x, m.pos.local.y, m.pos.local.z), m.pos.local.z);
+          this.stand(a, m.pos.local);
           if (m.pos.heading !== undefined) a.heading = m.pos.heading;
           if (!a.placed) this.place(a);
           // A teleport: appear there, rather than streak across the city.
@@ -239,7 +246,7 @@ export class People {
       case "said": {
         const a = this.avatars.get(m.hubId);
         const who = m.hubId === this.self?.hubId ? "You" : a?.actor.displayName ?? `#${m.hubId}`;
-        this.o.log(`${who}: ${m.text}`, "chat");
+        this.o.log(m.text, "chat", undefined, { name: who, kind: a?.actor.kind ?? "human" });
         if (a) this.showBubble(a, m.text);
         break;
       }
@@ -358,6 +365,7 @@ export class People {
     }
     // Smooth others towards their last reported position.
     const k = 1 - Math.pow(0.001, this.o.scene.getEngine().getDeltaTime() / 1000);
+    this.resettle(now);
     for (const a of this.avatars.values()) {
       Vector3.LerpToRef(a.root.position, a.target, k, a.root.position);
       a.root.rotation.y = Scalar.LerpAngle(a.root.rotation.y, a.heading, k);
@@ -365,7 +373,7 @@ export class People {
       const inside = Math.hypot(a.root.position.x - p.x, a.root.position.z - p.z) < 0.7 && Math.abs(a.root.position.y + 1.7 - p.y) < 2;
       if (inside !== !!a.inside) {
         a.inside = inside;
-        for (const m of a.root.getChildMeshes()) m.visibility = inside ? 0 : 1;
+        for (const m of a.root.getChildMeshes()) m.isAnInstance ? (m.isVisible = !inside) : (m.visibility = inside ? 0 : 1);
       }
       if (a.bubble && now > a.bubble.until) {
         a.bubble.mesh.dispose(false, true);
@@ -403,7 +411,7 @@ export class People {
       this.avatars.set(actor.hubId, a);
     }
     if (pos?.local) {
-      a.target.set(pos.local.x, this.footing(actor, pos.local.x, pos.local.y, pos.local.z), pos.local.z);
+      this.stand(a, pos.local);
       if (pos.heading !== undefined) a.heading = pos.heading;
       this.place(a);
     }
@@ -428,7 +436,25 @@ export class People {
       a.root.position.copyFrom(this.o.hostPosition);
       return;
     }
-    a.root.dispose(false, true);
+    dismiss(a.root);
+  }
+
+  private stand(a: Avatar, at: { x: number; y: number; z: number }) {
+    a.said = at;
+    a.target.set(at.x, this.footing(a.actor, at.x, at.y, at.z), at.z);
+  }
+
+  /**
+   * The floor may load after the agent standing on it, who would then wait on the bare ground beneath,
+   * buried to the waist: look again under the agents nearby, one at a time.
+   */
+  private resettle(now: number) {
+    if (now - this.settledAt < 200) return;
+    this.settledAt = now;
+    const eye = this.o.camera.position;
+    const near = [...this.avatars.values()].filter((a) => a.said && a.actor.kind === "agent" && Vector3.DistanceSquared(a.target, eye) < 80 * 80);
+    const a = near[this.settling++ % (near.length || 1)];
+    if (a) a.target.y = this.footing(a.actor, a.said!.x, a.said!.y, a.said!.z);
   }
 
   /**
@@ -453,11 +479,12 @@ export class People {
 
   /** Keep a name and what they say readable from afar without covering the view from close by. */
   private sizeSigns(a: Pick<Avatar, "root" | "label" | "bubble">) {
-    a.label ??= a.root.getChildMeshes(true).find((m) => m.name === "name-label") as Mesh | undefined;
+    if (a.label === undefined) a.label = (a.root.getChildMeshes(true).find((m) => m.name === "name-label") as Mesh | undefined) ?? null;
     // Zeke's mark floats where his words appear: it makes way while he speaks.
     if (this.host?.root === a.root) a.root.getChildMeshes(true).find((m) => m.name === "zeke-soul")?.setEnabled(!a.bubble);
     const cam = this.o.camera, engine = this.o.scene.getEngine();
     const d = Vector3.Distance(cam.position, a.root.position.add(new Vector3(0, 1.7, 0)));
+    faces.get(a.root)?.seen(d < FACE_SEEN); // a crowd in the distance is figures only
     let y = NAME_FOOT;
     for (const [sign, share] of [[a.label, 0.24], [a.bubble?.mesh, 0.42]] as const) {
       if (!sign) continue;
@@ -476,7 +503,7 @@ export class People {
     const root = makeAvatar(this.o.scene, zeke, new Color3(0.071, 0.584, 0.635));
     const soul = MeshBuilder.CreateDisc("zeke-soul", { radius: 0.3, tessellation: 48 }, this.o.scene);
     soul.parent = root;
-    soul.position.y = 2.9;
+    soul.position.y = 2.35;
     soul.billboardMode = Mesh.BILLBOARDMODE_ALL;
     const sm = new StandardMaterial("zeke-soul-mat", this.o.scene);
     const st = new Texture("/brand/zeke-soul.png", this.o.scene, false, true);
@@ -491,7 +518,7 @@ export class People {
     let t = 0;
     this.o.scene.onBeforeRenderObservable.add(() => {
       t += this.o.scene.getEngine().getDeltaTime() / 1000;
-      soul.position.y = 2.9 + Math.sin(t * 1.6) * 0.06;
+      soul.position.y = 2.35 + Math.sin(t * 1.6) * 0.06;
     });
     root.position.copyFrom(this.o.hostPosition);
     root.getChildMeshes().forEach((m) => (m.metadata = { zekeHost: true }));
@@ -582,16 +609,70 @@ export class People {
   }
 }
 
-/** A simple, readable avatar: body, head with the HubID photo, name label; agents get an AI badge. */
+/** Who someone is, at a glance: a person as a plain figure with their photo, an agent as a slim floating one. */
 function makeAvatar(scene: Scene, actor: Actor, tint?: Color3): TransformNode {
   const root = new TransformNode(`avatar-${actor.hubId}`, scene);
   const isAgent = actor.kind === "agent";
+  if (isAgent) dressAgent(scene, root, actor, tint);
+  else {
+    dressPerson(scene, root, actor);
+    const label = textPlane(scene, [actor.displayName], "#000000aa", "#ffffff", 2.4);
+    label.parent = root;
+    label.name = "name-label";
+    label.position.y = 2.2;
+  }
+  for (const m of root.getChildMeshes()) reachable(m, actor);
+  return root;
+}
+
+/** Click someone to message or call them. */
+function reachable(m: AbstractMesh, actor: Actor) {
+  m.isPickable = true;
+  m.metadata = { ...(m.metadata ?? {}), avatarOf: actor.hubId };
+}
+
+/** What an agent wears once you are near enough to see it: made on first sight, by its avatar's root. */
+const faces = new WeakMap<TransformNode, { seen(near: boolean): void }>();
+
+/**
+ * Agents (agent-body.ts) wear their name on their chest; people's floats over their head. They take their colour from their Mandala sigil (MIP1) and wear it as their face. Zeke
+ * wears his own face, in Zeke teal (brand guide), with his soul icon above him.
+ */
+function dressAgent(scene: Scene, root: TransformNode, actor: Actor, tint?: Color3) {
+  const name = `avatar-${actor.hubId}`, body = agentBody(scene, `${name}-body`, root, tint ?? new Color3(0.071, 0.584, 0.635));
+  if (actor.hubId === -1 && actor.sigil?.value === "zeke") {
+    agentFace(scene, `${name}-face`, root, new Texture("/brand/zeke-face.png", scene, false, true));
+    agentBadge(scene, `${name}-badge`, root, actor.displayName);
+    return;
+  }
+  let face: Mesh | null = null, badge: Mesh | null = null, sigil: SigilParams | null = null, near = false;
+  const show = () => {
+    if (near && !face && sigil && !root.isDisposed()) reachable((face = agentFace(scene, `${name}-face`, root, mandalaTexture(scene, sigil, 256))), actor);
+    if (near && !badge && !root.isDisposed()) reachable((badge = agentBadge(scene, `${name}-badge`, root, actor.displayName)), actor);
+    face?.setEnabled(near);
+    badge?.setEnabled(near);
+  };
+  faces.set(root, { seen: (n) => n !== near && ((near = n), show()) });
+  void deriveSigil(actor.sigil ?? { type: "user", value: String(actor.hubId) }).then((params) => {
+    if (root.isDisposed()) return;
+    sigil = params;
+    if (!tint) paint(body, Color3.Lerp(sigilColour(params), Color3.White(), 0.18));
+    show();
+  });
+}
+
+/** Take an avatar away. Agents' bodies share one material, which must outlive each of them. */
+function dismiss(root: TransformNode) {
+  for (const m of root.getChildMeshes()) if (m.isAnInstance) m.dispose(false, false);
+  root.dispose(false, true);
+}
+
+function dressPerson(scene: Scene, root: TransformNode, actor: Actor) {
   const body = MeshBuilder.CreateCapsule(`avatar-${actor.hubId}-body`, { height: 1.45, radius: 0.32 }, scene);
   body.parent = root;
   body.position.y = 0.72;
   const bm = new StandardMaterial(`avatar-${actor.hubId}-body-mat`, scene);
-  // Agents in Zeke teal (#1295A2, the brand guide's colour for Zeke and agents); people in their own colour.
-  bm.diffuseColor = tint ?? (isAgent ? new Color3(0.071, 0.584, 0.635) : colourFor(actor.hubId));
+  bm.diffuseColor = colourFor(actor.hubId);
   bm.specularColor = new Color3(0.15, 0.15, 0.15);
   body.material = bm;
 
@@ -609,88 +690,35 @@ function makeAvatar(scene: Scene, actor: Actor, tint?: Color3): TransformNode {
     hm.emissiveColor = new Color3(0.3, 0.3, 0.3);
   }
   head.material = hm;
-
-  if (isAgent) {
-    // Agents are always visibly agents.
-    const ring = MeshBuilder.CreateTorus(`avatar-${actor.hubId}-ring`, { diameter: 0.95, thickness: 0.05, tessellation: 40 }, scene);
-    ring.parent = root;
-    ring.position.y = 0.05;
-    const rm = new StandardMaterial(`avatar-${actor.hubId}-ring-mat`, scene);
-    rm.emissiveColor = new Color3(0.1, 0.78, 0.86); // Zeke teal, lit
-    rm.disableLighting = true;
-    ring.material = rm;
-  }
-  const label = textPlane(scene, [`${isAgent ? "AI · " : ""}${actor.displayName}`], isAgent ? "#0e6f7add" : "#000000aa", "#ffffff", 2.4);
-  label.parent = root;
-  label.name = "name-label";
-  label.position.y = 2.2;
-  for (const m of root.getChildMeshes()) {
-    m.isPickable = true;
-    m.metadata = { ...(m.metadata ?? {}), avatarOf: actor.hubId }; // click someone to message or call them
-  }
-  void dressWithMandala(scene, root, actor, head, bm, !!actor.avatarUrl, !tint);
-  return root;
+  void wearSigil(scene, root, actor, hm, bm);
 }
 
-/**
- * Every HubID has a Mandala sigil (MIP1). People wear theirs as a chest medallion (and as their face
- * when they have no photo); agents always wear it as their face, with a slowly turning mandala halo
- * behind the head. Body colour comes from the sigil, so avatar and mandala belong together.
- */
-async function dressWithMandala(scene: Scene, root: TransformNode, actor: Actor, head: Mesh, body: StandardMaterial, hasPhoto: boolean, recolour: boolean) {
-  // Zeke appears as himself (his face, his soul icon above him), not as a generic agent mandala.
-  if (actor.hubId === -1 && actor.sigil?.value === "zeke") {
-    const hm = head.material as StandardMaterial;
-    hm.diffuseTexture?.dispose();
-    hm.diffuseTexture = null;
-    hm.diffuseColor = new Color3(0.043, 0.416, 0.671); // Zeke blue behind the face
-    const face = MeshBuilder.CreateDisc("zeke-face", { radius: 0.215, tessellation: 48 }, scene);
-    face.parent = root;
-    face.position.set(0, 1.68, 0.255);
-    face.rotation.y = Math.PI;
-    const fm = new StandardMaterial("zeke-face-mat", scene);
-    fm.diffuseTexture = new Texture("/brand/zeke-face.png", scene, false, true);
-    fm.emissiveColor = Color3.White();
-    fm.disableLighting = true;
-    face.material = fm;
-    face.metadata = { zekeHost: true };
-    return;
-  }
+/** People wear their Mandala sigil as a chest medallion, and as their face when they have no photo. */
+async function wearSigil(scene: Scene, root: TransformNode, actor: Actor, head: StandardMaterial, body: StandardMaterial) {
   const params = await deriveSigil(actor.sigil ?? { type: "user", value: String(actor.hubId) });
   if (root.isDisposed()) return;
-  const tex = mandalaTexture(scene, params);
   const mat = new StandardMaterial(`mandala-${actor.hubId}`, scene);
-  mat.diffuseTexture = tex;
+  mat.diffuseTexture = mandalaTexture(scene, params);
   mat.useAlphaFromDiffuseTexture = true;
   mat.emissiveColor = Color3.White(); // unlit: (emissive + light) x texture
   mat.disableLighting = true;
   mat.backFaceCulling = false;
-  if (recolour) body.diffuseColor = sigilColour(params);
+  body.diffuseColor = sigilColour(params); // so avatar and mandala belong together
   const disc = (name: string, radius: number, y: number, z: number) => {
     const d = MeshBuilder.CreateDisc(`avatar-${actor.hubId}-${name}`, { radius, tessellation: 48 }, scene);
     d.parent = root;
     d.position.set(0, y, z);
     d.rotation.y = Math.PI; // face the front (+z) of the avatar
     d.material = mat;
-    d.isPickable = true;
-    d.metadata = { avatarOf: actor.hubId };
-    return d;
+    reachable(d, actor);
   };
-  const isAgent = actor.kind === "agent";
-  if (isAgent || !hasPhoto) {
+  if (!actor.avatarUrl) {
     disc("face", 0.21, 1.68, 0.255);
-    const hm = head.material as StandardMaterial;
-    hm.diffuseTexture?.dispose();
-    hm.diffuseTexture = null;
-    hm.diffuseColor = sigilColour(params).scale(0.8);
+    head.diffuseTexture?.dispose();
+    head.diffuseTexture = null;
+    head.diffuseColor = sigilColour(params).scale(0.8);
   }
-  if (!isAgent) disc("medallion", 0.17, 1.12, 0.325);
-  if (isAgent) {
-    const halo = disc("halo", 0.52, 1.74, -0.24);
-    halo.isPickable = false;
-    const spin = scene.onBeforeRenderObservable.add(() => (halo.rotation.z += 0.004));
-    halo.onDisposeObservable.addOnce(() => scene.onBeforeRenderObservable.remove(spin));
-  }
+  disc("medallion", 0.17, 1.12, 0.325);
 }
 
 function colourFor(id: number): Color3 {

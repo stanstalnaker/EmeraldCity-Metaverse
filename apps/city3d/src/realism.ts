@@ -284,7 +284,17 @@ export function setupRealism(scene: Scene, camera: Camera, engineKind: "webgpu" 
   const upgrade = (m: Material | null, meshName = ""): Material | null => {
     // Converted (GLB) models already carry PBR materials: only give their water and glass the same treatment.
     if (m instanceof PBRMaterial && !upgraded.has(m)) {
-      if (/ocean|water|sea|pool/i.test(`${m.name} ${meshName}`)) {
+      if (/^house_type_3_glass$/.test(m.name)) {
+        // The houses' clear glass, as in the legacy file below: the exporter turned it amber.
+        m.albedoColor = new Color3(0.22, 0.3, 0.32);
+        m.alpha = 0.35;
+        m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+        m.roughness = 0.05;
+        m.metallic = 0.1;
+        m.backFaceCulling = false;
+      } else if (/^house_type_3_water/.test(m.name)) {
+        // Their pools have a picture of their own: pale tiles, not open sea.
+      } else if (/ocean|water|sea|pool/i.test(`${m.name} ${meshName}`)) {
         m.albedoColor = new Color3(0.03, 0.12, 0.16);
         m.roughness = 0.06;
         m.metallic = 0;

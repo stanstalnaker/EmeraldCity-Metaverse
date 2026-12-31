@@ -21,6 +21,8 @@ export interface QualitySettings {
   /** Pixels drawn per CSS pixel: the most this device should need, and the least to fall back to. */
   pixels: number;
   minPixels: number;
+  /** Longest side of a picture on the graphics card, where memory is short (phones, tablets); null for as it comes. */
+  textures: number | null;
 }
 
 /** The quality picked in Settings on this device, if any. */
@@ -75,24 +77,49 @@ export function stillSlow(slow: number, fps: number, pixels: number, minPixels: 
   return pixels <= minPixels && fps < SLOW_FPS ? slow + 1 : 0;
 }
 
-export function chooseQuality(param: string | null): QualitySettings {
+/** `crashes`: how often this device ran out of memory lately (crash-guard.ts). Each time it gets less to carry. */
+export function chooseQuality(param: string | null, crashes = 0): QualitySettings {
   const touch = "ontouchstart" in window || navigator.maxTouchPoints > 0;
   const small = Math.min(screen.width, screen.height) < 820;
   const cores = navigator.hardwareConcurrency ?? 4;
   const memory = (navigator as unknown as { deviceMemory?: number }).deviceMemory ?? 8;
-  const auto: Quality = touch && small ? "low" : cores <= 4 || memory <= 4 ? "medium" : "high";
-  const q = (param === "low" || param === "medium" || param === "high" ? param : auto) as Quality;
+  // A phone or tablet, by its pointer: a laptop with a touch screen has a computer's memory.
+  const handheld = touch && matchMedia("(pointer: coarse)").matches;
+  const auto: Quality = touch && small ? "low" : handheld || cores <= 4 || memory <= 4 ? "medium" : "high";
+  const q = crashes ? "low" : (param === "low" || param === "medium" || param === "high" ? param : auto) as Quality;
+  const crashed = Math.min(crashes, 2);
   const dpr = window.devicePixelRatio || 1;
   return {
     quality: q,
     shadows: q !== "low",
-    shadowMapSize: q === "high" ? 2048 : 1024,
+    shadowMapSize: q === "high" ? 2048 : q === "medium" ? 1024 : 64, // Light mode has no shadows
     cascades: q === "high" ? 4 : 2,
     ssao: q === "high",
     msaa: q === "high" ? 4 : q === "medium" ? 2 : 1,
     // Phones with 3x screens don't need 3x pixels for a 3D scene, but do need more than 1x.
-    pixels: Math.min(dpr, touch && small ? 2 : 1.5),
+    pixels: Math.min(dpr, [touch && small ? 2 : 1.5, 1.4, 1][crashed]!),
     minPixels: Math.min(dpr, 1),
+    textures: [q === "low" ? 768 : handheld ? 1024 : null, 512, 256][crashed]!,
+  };
+}
+
+/**
+ * Pictures loaded from files are scaled down to `side` pixels as they go to the graphics card. Some of
+ * the 2017 models' are huge: one concrete wall was 6000 x 6000, 144 MB on its own.
+ * (Lowering the engine's own limit for good would also cut the textures drawn in code.)
+ */
+export function limitTextures(engine: AbstractEngine, side: number | null) {
+  const e = engine as unknown as { _prepareWebGLTexture?: (...a: unknown[]) => void };
+  const prepare = e._prepareWebGLTexture;
+  if (!side || !prepare) return;
+  e._prepareWebGLTexture = function (...a) {
+    const caps = engine.getCaps(), full = caps.maxTextureSize;
+    caps.maxTextureSize = Math.min(full, side);
+    try {
+      prepare.apply(this, a);
+    } finally {
+      caps.maxTextureSize = full;
+    }
   };
 }
 

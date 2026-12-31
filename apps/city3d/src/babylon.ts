@@ -26,6 +26,7 @@ export { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascaded
 export { LoadAssetContainerAsync } from "@babylonjs/core/Loading/sceneLoader.js";
 export { ColorCurves } from "@babylonjs/core/Materials/colorCurves.js";
 export { Effect } from "@babylonjs/core/Materials/effect.js";
+export { FresnelParameters } from "@babylonjs/core/Materials/fresnelParameters.js";
 export { ImageProcessingConfiguration } from "@babylonjs/core/Materials/imageProcessingConfiguration.js";
 export { MultiMaterial } from "@babylonjs/core/Materials/multiMaterial.js";
 export { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
