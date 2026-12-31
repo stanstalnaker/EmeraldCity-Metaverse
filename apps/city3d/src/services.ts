@@ -238,7 +238,7 @@ export function setupServices(o: {
   let friendsNote = "";
   let tab: "here" | "friends" | "agents" = "here";
   let agents: MyAgents | null = null;
-  let sendTo: { id: number; name: string } | null = null;
+  let sendTo: { id: number; name: string; kind?: string } | null = null;
   /** The agent whose brief is open, and what HubID last said about it. */
   let briefOpen: number | null = null;
   let briefData: { brief: AgentBrief; notes: AgentNote[] } | null = null;
@@ -490,14 +490,14 @@ export function setupServices(o: {
   }
 
   function personRow(id: number, name: string, kind: "human" | "agent", note: string, canGo: boolean, picture?: string | null, mine = false, world: string | null = null) {
-    return `<div class="person" data-id="${id}" data-name="${esc(name)}">
+    return `<div class="person" data-id="${id}" data-kind="${kind}" data-name="${esc(name)}">
       <span class="avatar${kind === "agent" ? " agent" : ""}">${picture ? `<img src="${esc(picture)}" alt="">` : esc(initials(name))}</span>
       <span class="who"><b>${esc(name)}</b><small>${kind === "agent" ? '<i class="ai">AI</i> ' : ""}${esc(note)}</small></span>
       ${canGo ? `<button class="btn mini" data-act="go">Go to</button>` : ""}
       ${o.message && (mine || canGo) ? `<button class="btn mini" data-act="dm">Message</button>` : ""}
       ${world ? `<a class="btn mini" href="?world=${encodeURIComponent(world)}&meet=${id}">Go to</a>` : ""}
       ${mine ? `<button class="btn mini" data-act="brief">${briefOpen === id ? "Close" : "Brief"}</button>` : ""}
-      ${kind === "human" ? `<button class="btn mini ven" data-act="ven">Send Ven</button>` : ""}
+      <button class="btn mini ven" data-act="ven">Send Ven</button>
     </div>`;
   }
 
@@ -538,7 +538,7 @@ export function setupServices(o: {
       if (o.goTo(id)) show("people", false);
       else b.textContent = "Not here";
     } else {
-      sendTo = { id, name: row.dataset.name ?? `HubID ${id}` };
+      sendTo = { id, name: row.dataset.name ?? `HubID ${id}`, kind: row.dataset.kind };
       show("wallet", true);
       prepareSend();
     }
@@ -547,7 +547,9 @@ export function setupServices(o: {
   // ---- Wallet: send Ven
   function prepareSend() {
     $<HTMLInputElement>("send-to").value = sendTo ? sendTo.name : "";
-    $("send-result").textContent = "";
+    // Say plainly when it is an agent that gets it.
+    $("send-result").className = "";
+    $("send-result").textContent = sendTo?.kind === "agent" ? `${sendTo.name} is an AI agent. The Ven goes to the agent’s own wallet.` : "";
     $<HTMLInputElement>(sendTo ? "send-amount" : "send-to").focus();
   }
   for (const id of ["send-to", "send-amount", "send-note"]) $(id).addEventListener("keydown", (e) => e.stopPropagation());
@@ -585,8 +587,8 @@ export function setupServices(o: {
   return {
     refreshMe: loadMe,
     /** Open the wallet's send form for someone (from their avatar card). */
-    sendVenTo(id: number, name: string) {
-      sendTo = { id, name };
+    sendVenTo(id: number, name: string, kind: "human" | "agent" = "human") {
+      sendTo = { id, name, kind };
       show("wallet", true);
       prepareSend();
     },

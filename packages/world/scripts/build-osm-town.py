@@ -38,7 +38,7 @@ PAVILIONS = [
     # side the entrance is on. Placed from Stan's map markings (Google Maps, 23 Nov 2026).
     {"id": "hub-icon", "kind": "icon", "label": "The ICON · Symondsstrasse 7", "street": "Symondsstrasse", "number": "7",
      "size": [13, 13], "at": [-327, -81], "yaw": 2.729, "door": "+z", "gap": 5.5},  # lawn below the Icon house, along Symondsstrasse
-    {"id": "hub-agent", "kind": "agent", "label": "The AGENT · Promenade 107", "street": "Promenade", "number": "107",
+    {"id": "hub-agent", "kind": "agent", "label": "House of Germany · Promenade 107", "street": "Promenade", "number": "107",
      "size": [13, 10], "at": [-231, -122], "yaw": 3.1416, "door": "+z", "gap": 5},  # between Promenade 105 and 107, facing the street
     {"id": "hub-techlodge", "kind": "techlodge", "label": "Hub Culture Techlodge · Promenade 95", "street": "Promenade", "number": "95",
      "size": [13.5, 16.1], "at": [-502.25, -133.25], "yaw": 0, "door": "-x", "gap": 2},  # corner lawn at Scalettastrasse, placed from the plans' street section

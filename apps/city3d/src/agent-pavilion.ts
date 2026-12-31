@@ -1,5 +1,5 @@
 /**
- * The AGENT at Promenade 107, from the architect's floor plans (1:50, August 2026): a round drum 13 m
+ * The House of Germany (the AGENT building) at Promenade 107, from the architect's floor plans (1:50, August 2026): a round drum 13 m
  * across, its 24 sides clad in tall frosted panels between thin metal ribs, under a soft metal rim.
  *
  * Ground floor: the Rotunda, with a curved LED wall, bar, buffet and round tables under a wide opening
@@ -9,6 +9,7 @@
  * x is east, z north, y up from the ground floor (0); angles are degrees from east, turning to north.
  * What you see is gathered into one mesh per material; what you bump into is one unseen, simpler mesh.
  */
+import { houseOfGermany } from "./brand";
 import { Color3, PBRMaterial, StandardMaterial, type Mesh, type Scene, type Texture, type TransformNode } from "./babylon";
 import { at, Kit, meshes, picture, round, sector, type V3, type XZ } from "./kit";
 
@@ -394,42 +395,14 @@ export function buildAgent(scene: Scene, id: string, root: TransformNode, ground
       m.disableLighting = true;
       m.emissiveColor = Color3.Black(); // the picture alone
       m.emissiveTexture = picture(scene, "agent-led-picture", 1024, 640, (g) => {
-        const sweep = g.createLinearGradient(0, 0, 1024, 260);
-        sweep.addColorStop(0, "#0a2fd0");
-        sweep.addColorStop(0.55, "#0f86dc");
-        sweep.addColorStop(1, "#4fd3dc");
-        g.fillStyle = sweep;
-        g.fillRect(0, 0, 1024, 640);
-        for (let i = 1; i <= 6; i++) {
-          g.strokeStyle = `rgba(255,255,255,${0.75 - i * 0.09})`;
-          g.lineWidth = 5;
-          g.beginPath();
-          g.arc(512, 270, i * 36, 0, Math.PI * 2);
-          g.stroke();
-        }
-        g.fillStyle = "#ffffff";
-        g.font = "700 54px Montserrat, Arial, sans-serif";
-        g.textAlign = "center";
-        g.fillText("THE AGENT · DAVOS 2027", 512, 572);
+        houseOfGermany(g, 1024, 640, false);
       });
       return m;
     },
     sign: () => {
       const m = pbr("sign", [1, 1, 1], 0.6, { night: [0.8, 0.74, 0.62] });
-      m.albedoTexture = picture(scene, "agent-sign", 256, 560, (g) => {
-        g.fillStyle = "#f4efe4";
-        g.fillRect(0, 0, 256, 560);
-        g.strokeStyle = "#12a5e8";
-        g.lineWidth = 16;
-        g.beginPath();
-        g.arc(128, 130, 44, 0, Math.PI * 2);
-        g.stroke();
-        g.fillStyle = "#1d2327";
-        g.textAlign = "center";
-        g.font = "700 38px Montserrat, Arial, sans-serif";
-        g.fillText("The AGENT", 128, 246);
-        g.font = "500 22px Montserrat, Arial, sans-serif";
-        g.fillText("Promenade 107", 128, 286);
+      m.albedoTexture = picture(scene, "agent-sign", 512, 1120, (g) => {
+        houseOfGermany(g, 512, 1120, true);
       });
       m.emissiveTexture = m.albedoTexture;
       return m;

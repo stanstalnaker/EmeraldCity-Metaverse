@@ -2,6 +2,7 @@
  * What plays on the ICON's LED wall: slides drawn in code from hubicon.co (its site can't be embedded, and
  * its pictures can't be used in 3D from another site). Tapping the wall opens the photographs and the site.
  */
+import { GERMANY, HUB_BLUE, hubLogo } from "./brand";
 import { Color3, StandardMaterial, type DynamicTexture, type Mesh, type Scene } from "./babylon";
 
 /** The real wall is 16:9. */
@@ -54,30 +55,10 @@ function backdrop(g: G, from: string, to: string) {
   g.fillRect(0, 0, W, H);
 }
 
-/** The ICON's plan as its mark: a ring of 16 rooms round the Rotunda. */
-function mark(g: G, x: number, y: number, r: number) {
-  disc(g, x, y, r, "#0a5fd6");
-  disc(g, x, y, r * 0.86, "#1fa2f2");
-  disc(g, x, y, r * 0.68, "#eef4fb");
-  g.strokeStyle = "#0a3a86";
-  g.lineWidth = Math.max(1, r * 0.018);
-  for (let i = 0; i < 16; i++) {
-    const a = ((i + 0.5) / 16) * Math.PI * 2;
-    g.beginPath();
-    g.moveTo(x + Math.cos(a) * r * 0.36, y + Math.sin(a) * r * 0.36);
-    g.lineTo(x + Math.cos(a) * r * 0.68, y + Math.sin(a) * r * 0.68);
-    g.stroke();
-  }
-  disc(g, x, y, r * 0.36, "#ffffff");
-  g.beginPath();
-  g.arc(x, y, r * 0.36, 0, Math.PI * 2);
-  g.stroke();
-}
-
 export function medallion(g: G) {
-  g.fillStyle = "#0a5fd6";
-  g.fillRect(0, 0, 256, 256);
-  mark(g, 128, 128, 128);
+  g.fillStyle = HUB_BLUE;
+  g.fillRect(0, 0, 512, 512);
+  hubLogo(g, 256, 256, 256);
 }
 
 function map(g: G) {
@@ -92,14 +73,14 @@ function map(g: G) {
   for (const [r, a] of [[44, 0.18], [28, 0.35]] as const) disc(g, x, y, r, `rgba(127,255,224,${a})`);
   disc(g, x, y, 12, "#ffffff");
   text(g, "Davos", x + 54, y + 14, 46);
-  mark(g, 150, 690, 84);
-  text(g, "HUB CULTURE", 262, 688, 72, { weight: 800 });
+  hubLogo(g, 150, 690, 84);
+  text(g, "HUB CULTURE", 262, 688, 72, { weight: 400 });
   text(g, "Welcome to the ICON", 264, 744, 42, { weight: 500, colour: "#bfe3ff" });
 }
 
 function award(g: G) {
-  backdrop(g, "#0b3fc4", "#25b4e6");
-  mark(g, 1560, 420, 330);
+  backdrop(g, "#04143c", "#0b3f86");
+  hubLogo(g, 1560, 420, 330);
   text(g, "THE ICON", 130, 320, 170, { weight: 800 });
   text(g, "Winner, Architizer A+ Awards 2026", 138, 440, 62);
   text(g, "People’s Choice", 138, 520, 62);
@@ -110,7 +91,7 @@ function award(g: G) {
 function drawings(g: G) {
   g.fillStyle = "#05070c";
   g.fillRect(0, 0, W, H);
-  mark(g, 1024, 420, 320);
+  hubLogo(g, 1024, 420, 320);
   g.strokeStyle = "#e8eef6";
   g.lineWidth = 4;
   const line = (...p: number[]) => {
@@ -160,7 +141,7 @@ function davos(g: G) {
   }
   text(g, "DAVOS 2027", W / 2, 290, 190, { weight: 800, align: "center" });
   text(g, "The ICON returns for its third edition,", W / 2, 420, 58, { weight: 500, align: "center", colour: "#d6efff" });
-  text(g, "with its new sibling, the AGENT", W / 2, 495, 58, { weight: 500, align: "center", colour: "#d6efff" });
+  text(g, `with its new sibling, the ${GERMANY.name}`, W / 2, 495, 58, { weight: 500, align: "center", colour: "#d6efff" });
   text(g, "Tap the wall to see inside, or visit hubicon.co", W / 2, 690, 50, { align: "center" });
 }
 

@@ -1,6 +1,6 @@
 # Live screens
 
-Screens in a world that can show a live broadcast. Davos has four: the ICON, the AGENT, the Techlodge and Davos Square (a public screen in the Kurpark). They run on 100ms; until something is broadcast, each screen shows its own idle picture.
+Screens in a world that can show a live broadcast. Davos has four: the ICON, the House of Germany, the Techlodge and Davos Square (a public screen in the Kurpark). They run on 100ms; until something is broadcast, each screen shows its own idle picture.
 
 ## Where they are
 
@@ -9,7 +9,7 @@ Screens in a world that can show a live broadcast. Davos has four: the ICON, the
 | id | Where |
 | --- | --- |
 | `davos-icon` | The ICON, rotunda wall |
-| `davos-agent` | The AGENT, lounge wall |
+| `davos-agent` | House of Germany (Promenade 107), lounge wall |
 | `davos-techlodge` | Hub Culture Techlodge, wall facing the door |
 | `davos-square` | Davos Square, Kurpark |
 

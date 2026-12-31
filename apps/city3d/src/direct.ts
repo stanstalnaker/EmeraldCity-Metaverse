@@ -29,7 +29,7 @@ type CallState = { with: number; state: "ringing-out" | "ringing-in" | "connecti
 export function setupDirect(o: {
   people: () => People | null;
   /** Open the wallet's send form for someone. */
-  sendVen: (hubId: number, name: string) => void;
+  sendVen: (hubId: number, name: string, kind?: Actor["kind"]) => void;
   /** Leave a message for an agent of yours that isn't in the city; it reads it when it next is. */
   leave?: (hubId: number, text: string) => Promise<unknown>;
   log: (line: string, kind?: "chat" | "system" | "zeke") => void;
@@ -53,6 +53,7 @@ export function setupDirect(o: {
   const panel = el(`<div id="dm" class="glass hair" role="dialog" aria-label="Private conversation">
     <div class="dm-head"><span class="dm-who"></span><span class="dm-status"></span>
       <button type="button" class="btn mini" data-act="call">Call</button>
+      <button type="button" class="btn mini ven" data-act="ven" aria-label="Send Ven">Ven</button>
       <button type="button" class="btn mini icon" data-speak></button>
       <button type="button" class="btn mini icon" data-act="close" aria-label="Close">×</button></div>
     <div class="dm-log" aria-live="polite"></div>
@@ -72,6 +73,11 @@ export function setupDirect(o: {
     const a = actor ?? o.people()?.actor(hubId) ?? null;
     if (!t && a) threads.set(hubId, (t = { actor: a, lines: [], unread: 0 }));
     return t ?? null;
+  };
+
+  const sendVen = (id: number) => {
+    const a = thread(id)?.actor;
+    o.sendVen(id, a?.displayName ?? `HubID ${id}`, a?.kind);
   };
 
   // ---- The card
@@ -94,7 +100,7 @@ export function setupDirect(o: {
     hideCard();
     if (b.dataset.act === "message") open(id);
     if (b.dataset.act === "call") open(id, true);
-    if (b.dataset.act === "ven") o.sendVen(id, thread(id)?.actor.displayName ?? `HubID ${id}`);
+    if (b.dataset.act === "ven") sendVen(id);
   });
 
   function card(hubId: number, x: number, y: number) {
@@ -105,7 +111,7 @@ export function setupDirect(o: {
     cardEl.innerHTML = `<div class="who"><b>${esc(a.displayName)}</b> ${badge(a)}</div>
       <small class="muted">${human ? "Here now" : "An agent, acting for its owner"}</small>
       <div class="acts"><button class="btn mini" data-act="message">Message</button>
-      ${human ? `<button class="btn mini" data-act="call">Call</button><button class="btn mini ven" data-act="ven">Send Ven</button>` : ""}</div>`;
+      ${human ? `<button class="btn mini" data-act="call">Call</button>` : ""}<button class="btn mini ven" data-act="ven">Send Ven</button></div>`;
     cardEl.classList.add("open");
     shownAt = performance.now();
     const place = () => {
@@ -196,6 +202,8 @@ export function setupDirect(o: {
     if (b.dataset.act === "close") {
       current = null;
       panel.classList.remove("open");
+    } else if (b.dataset.act === "ven") {
+      if (current !== null) sendVen(current);
     } else if (b.dataset.act === "call") {
       if (call?.with === current && call.state === "ringing-in") answer(current);
       else if (call?.with === current) hangup();

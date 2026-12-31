@@ -51,7 +51,7 @@ describe("Zeke's rounds", () => {
     expect(agent.moves.length).toBeGreaterThan(10);
     expect(agent.moves.every((m) => m.room === "world:davos" && Number.isFinite(m.pos.local!.y))).toBe(true);
     labels.add(r.whereIs("world:davos")!);
-    expect([...labels][0]).toMatch(/ICON|AGENT|Techlodge|Arrival/);
+    expect([...labels][0]).toMatch(/ICON|Germany|Techlodge|Arrival/);
     // Nobody there: no announcements.
     expect(agent.said).toHaveLength(0);
   });

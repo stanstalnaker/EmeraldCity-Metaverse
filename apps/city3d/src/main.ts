@@ -27,7 +27,7 @@ import { buildLandscape, furnish, furnished } from "./landscape";
 import { People } from "./people";
 import { setupHelloHall } from "./hello";
 import { groundAt } from "./hello/shape";
-import { chooseQuality, keepSharp, runBenchmark, startPerfOverlay, skipSpecks } from "./perf";
+import { chooseQuality, chosenQuality, keepSharp, rememberAutoLight, runBenchmark, savedQuality, startPerfOverlay, skipSpecks } from "./perf";
 import { setupNear } from "./near";
 import { hush, speak } from "./speak";
 import { chatLine, chatOffline, onSend, openChat, setupChat } from "./chat";
@@ -89,7 +89,7 @@ async function main() {
   const t0 = performance.now();
   let readyAt: number | null = null;
   const { engine, kind } = await createEngine(canvas);
-  const q = chooseQuality(params.get("quality"));
+  const q = chooseQuality(params.get("quality") ?? savedQuality());
   const sharpness = keepSharp(engine, q);
   const scene = new Scene(engine);
   scene.collisionsEnabled = true;
@@ -770,7 +770,15 @@ async function main() {
     if (params.has("bench")) runBenchmark(scene, camera, sample, { world: worldSlug, quality: q.quality, renderer: kind, assets: useGlb ? "glb" : "legacy", readyMs: Math.round(readyAt) });
   }
   if (params.has("debug")) Object.assign(window, { __city: { scene, camera, interactions, people, streamer, mover } });
-  if (!params.has("bench")) sharpness.start();
+  if (!params.has("bench")) {
+    // A device that stays slow even at its softest switches itself to Light mode (unless someone chose a quality).
+    const mayLighten = q.quality !== "low" && !params.has("quality") && !chosenQuality() && !!look.lighten;
+    sharpness.start(mayLighten ? () => {
+      look.lighten!();
+      rememberAutoLight();
+      chatLine("The city was running slowly here, so Light mode is now on. You can change it in Settings.");
+    } : undefined);
+  }
   (window as unknown as { __ready: boolean }).__ready = true;
 }
 
@@ -857,7 +865,7 @@ async function startPeople(scene: Scene, camera: UniversalCamera, w: WorldManife
   // Buying from agents: quotes come from agent-host (VITE_AGENT_API) with the member's own token.
   const agentApi = (import.meta.env.VITE_AGENT_API as string | undefined) ?? null;
   const shop = new AgentShop(agentApi, token, MemberApi.from(import.meta.env.VITE_MEMBER_API as string | undefined, import.meta.env.VITE_GATE_URL as string | undefined));
-  direct = setupDirect({ people: () => people, leave: (id, text) => leaveNote(id, text), sendVen: (id, name) => services?.sendVenTo(id, name), log, shop });
+  direct = setupDirect({ people: () => people, leave: (id, text) => leaveNote(id, text), sendVen: (id, name, kind) => services?.sendVenTo(id, name, kind), log, shop });
   people = new People({
     scene, camera, worldSlug: slug, url, token, hostPosition: host, log,
     onVoiceOff: () => setButton("voice-btn", "Voice", false),

@@ -605,7 +605,7 @@ export function buildIcon(scene: Scene, id: string, root: TransformNode, ground:
     green: () => glow("green", [0.12, 0.85, 0.4]),
     lamp: () => glow("lamp", [1, 0.82, 0.5]),
     led: () => glow("led", [0, 0, 0], picture(scene, "icon-ledwall", ...LED_SIZE, (g) => drawSlide(g, 0))),
-    medallion: () => glow("medallion", [0, 0, 0], picture(scene, "icon-medallion", 256, 256, medallion)),
+    medallion: () => glow("medallion", [0, 0, 0], picture(scene, "icon-medallion", 512, 512, medallion)),
     snow: () => pbr("snow", [0.9, 0.93, 0.97], 0.85),
   };
   const made = new Map<string, PBRMaterial | StandardMaterial>(), parts = iconGeometry(ground, winter);
