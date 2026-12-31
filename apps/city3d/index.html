@@ -150,7 +150,7 @@
       #screen-body .boards > * { max-width: 620px; }
       #screen-body .boards nav { display: flex; flex-wrap: wrap; gap: 8px; }
       #screen-body .boards h3 { margin: 18px 0 8px; font: 700 15px Montserrat, sans-serif; }
-      #screen-body .boards details { border-top: 1px solid var(--line); padding: 10px 0; }
+      #screen-body .boards .event, #screen-body .boards details { border-top: 1px solid var(--line); padding: 10px 0; }
       #screen-body .boards summary { cursor: pointer; min-height: 28px; }
       #screen-body .boards .posts { padding: 8px 0 0 14px; }
       #screen-tap { position: fixed; z-index: 7; left: 50%; bottom: 96px; transform: translateX(-50%); display: none; align-items: center; gap: 12px; max-width: min(420px, 70vw); height: 44px; padding: 0 6px 0 16px; border-radius: 22px; font-size: 13.5px; }
@@ -360,6 +360,12 @@
       .phone #screen { padding: 0; } .phone #screen .box { width: 100%; height: 100dvh; border-radius: 0; padding-top: env(safe-area-inset-top); }
       .phone #place-card { top: calc(max(12px, env(safe-area-inset-top)) + 52px); }
       /* Phone held sideways: the sheets take the right half so the world stays in view. */
+      /* Narrower windows: the bar moves right, clear of the chat; narrower still, the chat goes above it. */
+      @media (max-width: 1310px) {
+        html:not(.phone) #dock { left: auto; right: var(--gut); transform: none; }
+        html:not(.phone) #help { bottom: 78px; }
+      }
+      @media (max-width: 960px) { html:not(.phone) #chat { bottom: 78px; } }
       @media (orientation: landscape) {
         .phone { --bar: calc(48px + env(safe-area-inset-bottom)); }
         .phone #tabbar button { flex-direction: row; gap: 7px; font-size: 12.5px; } .phone #tabbar .count { position: static; } .phone #tabbar .unread::after { top: 12px; right: auto; left: calc(50% + 34px); }

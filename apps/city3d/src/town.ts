@@ -994,6 +994,8 @@ export interface Town {
   preload(x: number, z: number): void;
   /** Venues found in the town, with where to stand in front of them. */
   venues(): { venue: Venue; x: number; z: number; yaw: number }[];
+  /** Where to stand to see a building, by its id in the town data. */
+  outside(id: number): { x: number; z: number; yaw: number } | null;
 }
 
 type Road = OsmTown["roads"][number];
@@ -1389,24 +1391,47 @@ export function buildTown(scene: Scene, town: OsmTown, ground: Ground, o: TownOp
     for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) if (chunks.get(`${i + di},${j + dj}`)?.buildings.some((b) => inRing(b.ring, x, z))) return true;
     return false;
   }
+  /** The nearest open ground to a building with no clear front (in a courtyard, or in a row), facing it. */
+  function beside(b: OsmTown["buildings"][number]): { x: number; z: number; yaw: number } | null {
+    const cx = b.ring.reduce((n, p) => n + p[0], 0) / b.ring.length, cz = b.ring.reduce((n, p) => n + p[1], 0) / b.ring.length;
+    for (let r = 4; r <= 80; r += 2)
+      for (let k = 0; k < 16; k++) {
+        const nx = Math.sin((k * Math.PI) / 8), nz = Math.cos((k * Math.PI) / 8), x = cx + nx * r, z = cz + nz * r;
+        if (built(x, z) || built(x + nx * 3, z + nz * 3) || built(x + nz * 2, z - nx * 2) || built(x - nz * 2, z + nx * 2)) continue;
+        // As far back as stays open, to see the building and not only its wall.
+        let back = 2;
+        while (back < 14 && !built(x + nx * (back + 2.5), z + nz * (back + 2.5))) back++;
+        return { x: x + nx * back, z: z + nz * back, yaw: Math.atan2(-nx, -nz) };
+      }
+    return null;
+  }
+  /** In front of a building, where the way is open, facing it. */
+  function outside(b: OsmTown["buildings"][number]): { x: number; z: number; yaw: number } | null {
+    const f = frontOf(b, 5) ?? frontOf(b, 2) ?? frontOf(b, 2, false);
+    if (!f) return beside(b);
+    const l = Math.hypot(f.c[0] - f.a[0], f.c[1] - f.a[1]), nx = (f.c[1] - f.a[1]) / l, nz = -(f.c[0] - f.a[0]) / l;
+    // Across the street from a house on the Promenade; further back from the big hotels and halls.
+    const mx = (f.a[0] + f.c[0]) / 2, mz = (f.a[1] + f.c[1]) / 2, most = /^Promenade/.test(b.addr ?? "") ? 14 : 32;
+    // Only as far as the way is open and level: never against, or inside, the house opposite.
+    let back = 3;
+    while (back < most && !built(mx + nx * (back + 2.5), mz + nz * (back + 2.5)) && Math.abs(ground(mx + nx * (back + 1), mz + nz * (back + 1)) - f.y) < 2.5) back++;
+    // Clear of the eaves of the house behind, too.
+    const crowded = (d: number) => [0, 1, 2, 3, 4, 5, 6, 7].some((k) => built(mx + nx * d + Math.cos(k * 0.785) * 2, mz + nz * d + Math.sin(k * 0.785) * 2));
+    while (back > 3 && crowded(back)) back--;
+    const x = mx + nx * back, z = mz + nz * back;
+    return (built(x, z) && beside(b)) || { x, z, yaw: Math.atan2(-nx, -nz) };
+  }
   return {
     update: (x, z, budget = 6) => run(x, z, budget),
     preload: (x, z) => run(x, z, Infinity, Math.min(o.near, 420)),
     venues: () => town.buildings.flatMap((b) => {
-      const f = hosts.has(b.id) ? frontOf(b, 5) ?? frontOf(b, 2) ?? frontOf(b, 2, false) : null;
-      if (!f) return [];
-      const l = Math.hypot(f.c[0] - f.a[0], f.c[1] - f.a[1]), nx = (f.c[1] - f.a[1]) / l, nz = -(f.c[0] - f.a[0]) / l;
-      // Across the street from a house on the Promenade; further back from the big hotels and halls.
-      const mx = (f.a[0] + f.c[0]) / 2, mz = (f.a[1] + f.c[1]) / 2, most = /^Promenade/.test(b.addr ?? "") ? 14 : 32;
-      // Only as far as the way is open and level: never against, or inside, the house opposite.
-      let back = 3;
-      while (back < most && !built(mx + nx * (back + 2.5), mz + nz * (back + 2.5)) && Math.abs(ground(mx + nx * (back + 1), mz + nz * (back + 1)) - f.y) < 2.5) back++;
-      // Clear of the eaves of the house behind, too.
-      const crowded = (d: number) => [0, 1, 2, 3, 4, 5, 6, 7].some((k) => built(mx + nx * d + Math.cos(k * 0.785) * 2, mz + nz * d + Math.sin(k * 0.785) * 2));
-      while (back > 3 && crowded(back)) back--;
-      const x = mx + nx * back, z = mz + nz * back;
-      return hosts.get(b.id)!.map((venue) => ({ venue, x, z, yaw: Math.atan2(-nx, -nz) }));
+      const at = hosts.has(b.id) ? outside(b) : null;
+      return at ? hosts.get(b.id)!.map((venue) => ({ venue, ...at })) : [];
     }),
+    outside(id) {
+      const b = town.buildings.find((x) => x.id === id);
+      return b ? outside(b) : null;
+    },
   };
 }
 
