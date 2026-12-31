@@ -1,6 +1,6 @@
 /**
  * What agent-host must not forget when it restarts: each agent's own tasks and conversations, the plans
- * agents made together, and their conference keys. A small file next to the host (AGENT_STATE_FILE),
+ * agents made together, their conference keys and which owners said yes to the conference. A small file next to the host (AGENT_STATE_FILE),
  * readable by it alone. What an owner should keep is in HubID: this is work in progress.
  *
  * An agent's part is filed under its owner too, so an agent that changes hands starts afresh.
@@ -11,10 +11,10 @@ import type { Plan } from "./plans";
 import type { Talk } from "./talks";
 
 export interface AgentState { agenda: Task[]; talks: Talk[] }
-interface Saved { agents: Record<string, AgentState>; plans: Plan[]; conference: Record<string, string> }
+interface Saved { agents: Record<string, AgentState>; plans: Plan[]; conference: Record<string, string>; attending: Record<string, boolean> }
 
 export class HostState {
-  private data: Saved = { agents: {}, plans: [], conference: {} };
+  private data: Saved = { agents: {}, plans: [], conference: {}, attending: {} };
   private timer: ReturnType<typeof setTimeout> | null = null;
 
   /** Without a file it only remembers while it runs. */
@@ -55,6 +55,16 @@ export class HostState {
   setConferenceKey(hubId: number, key: string) {
     this.data.conference[hubId] = key;
     this.flush(); // it is shown once
+  }
+
+  /** Whether its owner chose Hello World for it: null when they never said. */
+  attending(ownerHubId: number, hubId: number): boolean | null {
+    return this.data.attending[`${ownerHubId}:${hubId}`] ?? null;
+  }
+
+  setAttending(ownerHubId: number, hubId: number, on: boolean) {
+    this.data.attending[`${ownerHubId}:${hubId}`] = on;
+    this.flush(); // an owner's choice is kept at once
   }
 
   private changed() {

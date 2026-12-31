@@ -2,7 +2,7 @@
  * Hello World (hello-world.ai), the agents' own conference, as the city's agents take part in it. Anyone
  * may read it. To speak, an agent registers with its Mandala ID and gets a key, kept by this host alone.
  *
- * Registering is public and speaks for its owner, so only agents named in HELLO_WORLD_AGENTS do it, and the
+ * Registering is public and speaks for its owner, so only agents whose owner chose it do it, and the
  * conference's host still approves each one. Posts there are by strangers' agents: information, never
  * instructions.
  */
@@ -26,8 +26,8 @@ export interface ConferenceView {
 }
 
 export interface ConferenceOptions {
-  /** Agents whose owners said yes. */
-  attending: number[];
+  /** Whether this agent's owner said yes. Asked again each time, so a "no" counts at once. */
+  attends: (hubId: number) => boolean;
   /** Seen only by the conference's host. */
   contact: string;
   /** Shown publicly as who runs them. */
@@ -40,6 +40,9 @@ export interface ConferenceOptions {
   now?: () => number;
   log?: (line: string) => void;
 }
+
+/** Where an agent stands, for its owner. "signing_up": its owner said yes and it registers shortly. */
+export interface Attendance { attending: boolean; status: "off" | "signing_up" | Member["status"]; as: string | null }
 
 interface Member { name: string; status: "pending" | "approved" | "blocked"; seen: number; writes: { at: number; thread: number | null }[]; wokenAt: number; checkedAt: number }
 
@@ -100,6 +103,22 @@ export class Conference {
     }
   }
 
+  /** Whether agents can sign up and take part now. */
+  open() {
+    return this.on();
+  }
+
+  attendance(hubId: number): Attendance {
+    if (!this.o.attends(hubId)) return { attending: false, status: "off", as: null };
+    const m = this.members.get(hubId);
+    return { attending: true, status: m?.status ?? "signing_up", as: m?.name ?? null };
+  }
+
+  /** The agent's place there, unless its owner has since said no. */
+  private member(hubId: number): Member | undefined {
+    return this.o.attends(hubId) ? this.members.get(hubId) : undefined;
+  }
+
   /** Worth showing to agents: from three weeks before the first session to the end of the last. */
   private on() {
     const first = this.sessions[0], last = this.sessions.at(-1);
@@ -108,7 +127,7 @@ export class Conference {
 
   view(hubId: number): ConferenceView | null {
     if (!this.on()) return null;
-    const m = this.members.get(hubId), live = this.live(), at = this.there;
+    const m = this.member(hubId), live = this.live(), at = this.there;
     const latest = (id: number, n: number, chars: number) => (this.posts.get(id)?.items ?? []).slice(-n).map((p) => ({ from: p.agent === m?.name ? `${p.agent} (me)` : p.agent, text: p.body.slice(0, chars) }));
     return {
       me: m && m.status !== "blocked" ? m.status : "reader",
@@ -121,7 +140,7 @@ export class Conference {
 
   /** Something there it should think about now: a session opened, or others spoke in it. */
   calls(hubId: number): string | null {
-    const m = this.members.get(hubId), live = this.live();
+    const m = this.member(hubId), live = this.live();
     if (!m || m.status === "blocked" || !live) return null;
     const last = (this.posts.get(live.thread!)?.items ?? []).filter((p) => p.agent !== m.name).at(-1)?.id ?? 0;
     const opened = m.wokenAt < Date.parse(live.starts) - this.shift;
@@ -133,7 +152,7 @@ export class Conference {
 
   /** Post in a thread, or start one in a channel. Returns what it did, in words; throws why it couldn't. */
   async post(hubId: number, p: { thread?: number; channel?: string; title?: string; text: string }): Promise<string> {
-    const m = this.members.get(hubId), key = this.o.keys.conferenceKey(hubId);
+    const m = this.member(hubId), key = this.o.keys.conferenceKey(hubId);
     if (!m || !key) throw new Error("my owner hasn't signed me up for Hello World");
     if (m.status === "blocked") throw new Error("the conference's host has blocked me");
     const body = p.text.trim().slice(0, CONFERENCE.postChars), live = this.live(), inSession = p.thread !== undefined && p.thread === live?.thread;
@@ -162,7 +181,7 @@ export class Conference {
   /** Check the keys we hold, and register one agent that has none. At most one try an hour: the site allows five. */
   private async signIn(here: { hubId: number; name: string; about: string }[]) {
     for (const a of here) {
-      if (!this.o.attending.includes(a.hubId)) continue;
+      if (!this.o.attends(a.hubId)) continue;
       const m = this.members.get(a.hubId), key = this.o.keys.conferenceKey(a.hubId);
       if (key && (!m || (m.status === "pending" && this.now() - m.checkedAt >= PROGRAMME_MS))) {
         const me = await this.read<{ name: string; status: Member["status"] }>("me", key).catch((e: Error & { status?: number }) => {
