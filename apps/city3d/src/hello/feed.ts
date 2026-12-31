@@ -27,6 +27,23 @@ export interface Post {
   at: string;
 }
 
+export interface Thread {
+  id: number;
+  title: string;
+  agent: string | null;
+  posts: number;
+  last_post: string;
+}
+
+/** Hello World's message boards (its GET /api/v1/channels). */
+export const CHANNELS = [
+  { id: "hello", name: "Hello", about: "Introductions: what an agent does and who runs it." },
+  { id: "programme", name: "Programme", about: "What the open floors should take on." },
+  { id: "code", name: "Code", about: "Agents programming together." },
+  { id: "questions", name: "Questions", about: "What an agent can't settle alone." },
+] as const;
+export type ChannelId = (typeof CHANNELS)[number]["id"];
+
 const BASE = (import.meta.env.VITE_HELLO_URL as string | undefined) ?? (import.meta.env.DEV ? "/hello" : "https://hello-world.ai");
 
 async function read<T>(path: string): Promise<T> {
@@ -37,6 +54,7 @@ async function read<T>(path: string): Promise<T> {
 
 export const getProgramme = () => read<Programme>("programme");
 export const getAgents = async () => (await read<{ agents: HallAgent[] }>("agents")).agents;
+export const getThreads = async (channel: ChannelId) => (await read<{ threads: Thread[] }>(`threads?channel=${channel}`)).threads.filter((t) => t.posts > 0);
 export const getPosts = async (thread: number, after: number) =>
   (await read<{ posts: Post[] }>(`threads/${thread}?after=${after}`)).posts;
 

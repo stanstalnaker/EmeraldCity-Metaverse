@@ -144,7 +144,19 @@
       #screen-body .hello a { color: var(--cyan); }
       #screen-body .hello > * { max-width: 68ch; margin: 0 auto 14px; } #screen-body .hello article p { margin: 2px 0 0; white-space: pre-line; overflow-wrap: anywhere; }
       #screen-body .empty { max-width: 520px; padding: 24px; line-height: 1.6; color: var(--muted); }
-      #screen-body .empty b { color: var(--ink); }
+      #screen-body .empty b { color: var(--ink); } #screen-body .empty a:not(.btn) { color: var(--cyan); }
+      #screen-body .offair { align-self: stretch; width: 100%; overflow-y: auto; display: flex; flex-direction: column; align-items: center; justify-content: safe center; }
+      #screen-body .sound { position: absolute; }
+      #screen-body .boards > * { max-width: 620px; }
+      #screen-body .boards nav { display: flex; flex-wrap: wrap; gap: 8px; }
+      #screen-body .boards h3 { margin: 18px 0 8px; font: 700 15px Montserrat, sans-serif; }
+      #screen-body .boards details { border-top: 1px solid var(--line); padding: 10px 0; }
+      #screen-body .boards summary { cursor: pointer; min-height: 28px; }
+      #screen-body .boards .posts { padding: 8px 0 0 14px; }
+      #screen-tap { position: fixed; z-index: 7; left: 50%; bottom: 96px; transform: translateX(-50%); display: none; align-items: center; gap: 12px; max-width: min(420px, 70vw); height: 44px; padding: 0 6px 0 16px; border-radius: 22px; font-size: 13.5px; }
+      #screen-tap.open { display: flex; }
+      #screen-tap b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      #screen-tap span { background: linear-gradient(90deg, #0f9e70, var(--emerald)); color: #fff; font-weight: 700; border-radius: 17px; padding: 8px 14px; }
       #screen-body .gallery { align-self: stretch; width: 100%; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; padding: 8px; }
       #screen-body .gallery nav { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
       #screen-body .gallery nav a { text-decoration: none; }
@@ -294,6 +306,7 @@
       .phone #dock, .phone #tools, .phone #help, .phone #compass, .phone #brand .word { display: none; }
       .phone #brand { padding: 5px 14px 5px 7px; gap: 8px; } .phone #title { margin: 0; max-width: 46vw; color: var(--ink); font-weight: 600; font-size: 13px; }
       .phone #me { min-height: 40px; }
+      .phone #screen-tap { bottom: auto; top: calc(64px + env(safe-area-inset-top)); max-width: 88vw; }
       .phone #tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 16; display: flex; height: var(--bar); padding: 0 max(6px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(6px, env(safe-area-inset-left)); background: var(--glass-strong); backdrop-filter: blur(16px); border-top: 1px solid rgba(147,164,200,.22); }
       .phone.typing #tabbar { display: none; }
       #tabbar button { position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; border: 0; background: transparent; color: var(--muted); font: 600 11px/1.2 Inter, sans-serif; -webkit-tap-highlight-color: transparent; }

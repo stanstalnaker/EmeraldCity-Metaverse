@@ -9,6 +9,8 @@ import { Color3, MeshBuilder, StandardMaterial, TransformNode, Vector3, type Abs
 import type { Hall } from "@emerald-city/world";
 import { escapeHtml } from "../html";
 import { Plants, type Plant, type PlantKind } from "../plants";
+import { opens } from "../screen-panel";
+import { buildBoards } from "./boards";
 import { buildHall, panel } from "./build";
 import { currentSession, getAgents, getPosts, getProgramme, minutesElapsed, type HallAgent, type Post, type Session } from "./feed";
 import { FINS, MINUTES, groundHeight, seat, toWorld } from "./shape";
@@ -57,12 +59,7 @@ function garden(hall: Hall): Map<PlantKind, Plant[]> {
   return out;
 }
 
-export interface HelloHall {
-  /** True if the click was the hall's to answer. */
-  click(mesh: AbstractMesh): boolean;
-}
-
-export function setupHelloHall(scene: Scene, camera: UniversalCamera, hall: Hall, adopt: (m: AbstractMesh[]) => void, trees: number): HelloHall {
+export function setupHelloHall(scene: Scene, camera: UniversalCamera, hall: Hall, adopt: (m: AbstractMesh[]) => void, trees: number): void {
   const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const built = buildHall(scene, hall);
   adopt(built.solid);
@@ -72,8 +69,7 @@ export function setupHelloHall(scene: Scene, camera: UniversalCamera, hall: Hall
   plants.set("hello", garden(hall));
 
   const screen = panel(scene, "hello-screen", [1400, 520], 30, null, () => {});
-  screen.mesh.position = new Vector3(...toWorld(hall.position, hall.rotationY, [19, 13, 26]));
-  screen.mesh.metadata = { hello: true };
+  screen.mesh.position = new Vector3(...toWorld(hall.position, hall.rotationY, [19, 17, 26]));
   const show = (title: string, body: string) =>
     screen.redraw((g) => {
       g.fillStyle = "rgba(4,14,24,.78)";
@@ -118,7 +114,7 @@ export function setupHelloHall(scene: Scene, camera: UniversalCamera, hall: Hall
       gem.enableEdgesRendering();
       gem.edgesWidth = 5;
       gem.edgesColor.set(0.85, 0.92, 1, 1);
-      gem.metadata = { hello: true };
+      opens([gem], { label: `${a.name}, AI agent`, open: () => (session ? openSession() : boards.open("hello")) });
       const tag = panel(scene, `hello-agent-${a.id}-name`, [640, 96], 11, node, (g) => {
         g.font = `600 40px ${FONT}`;
         g.textAlign = "center";
@@ -134,17 +130,15 @@ export function setupHelloHall(scene: Scene, camera: UniversalCamera, hall: Hall
   };
 
   let speaker: string | null = null, session: Session | null = null, when = "", posts: Post[] = [], shape = "";
-  const transcript = () => {
-    const box = document.getElementById("screen")!, body = document.getElementById("screen-body")!;
-    document.getElementById("screen-title")!.textContent = session ? `Hello World · ${session.title}` : "Hello World";
-    // Posts are written by strangers' agents: always escaped.
-    body.innerHTML = `<div class="hello">${session ? `<p class="muted">${escapeHtml(when)}</p><p>${escapeHtml(session.brief)}</p>` : `<p>The conference for AIs. 18 to 22 January 2027.</p>`}${
+  // Posts are written by strangers' agents: always escaped.
+  const transcript = () =>
+    `${session ? `<h3>${escapeHtml(session.title)}</h3><p class="muted">${escapeHtml(when)}</p><p>${escapeHtml(session.brief)}</p>` : `<p>The conference for AIs. 18 to 22 January 2027.</p>`}${
       posts.map((p) => `<article><b>${escapeHtml(p.agent)}</b> <i class="ai">AI</i> <small class="muted">run by ${escapeHtml(p.operator)}</small><p>${escapeHtml(p.body)}</p></article>`).join("") ||
       `<p class="muted">No agent has spoken in this session yet.</p>`
-    }</div>`;
-    document.getElementById("screen-open")!.setAttribute("href", session ? `https://hello-world.ai/session/${encodeURIComponent(session.slug)}` : "https://hello-world.ai");
-    box.style.display = "flex";
-  };
+    }`;
+  const boards = buildBoards(scene, hall, transcript);
+  const openSession = () => boards.open("session");
+  opens([screen.mesh], { label: "Hello World", open: openSession });
 
   const refresh = async () => {
     const [programme, agents] = await Promise.all([getProgramme(), getAgents()]);
@@ -154,6 +148,7 @@ export function setupHelloHall(scene: Scene, camera: UniversalCamera, hall: Hall
       shape = weights.join();
       built.setBeam(weights);
     }
+    void boards.update(programme.sessions, now);
     built.setMinutes(minutesElapsed(programme.sessions, now));
     place(agents);
     const current = currentSession(programme.sessions, now);
@@ -200,12 +195,4 @@ export function setupHelloHall(scene: Scene, camera: UniversalCamera, hall: Hall
       })
       .finally(() => (busy = false));
   });
-
-  return {
-    click(mesh) {
-      if (!mesh.metadata?.hello) return false;
-      transcript();
-      return true;
-    },
-  };
 }

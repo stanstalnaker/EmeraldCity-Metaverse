@@ -14,6 +14,7 @@ import {
   type UniversalCamera,
 } from "./babylon";
 import type { ScreenContent } from "@emerald-city/world";
+import { labelOf, plainText, roomSlug } from "./rooms";
 
 /**
  * Live screens inside the world. Each screen mesh's own surface (its texture coordinates, so it
@@ -32,6 +33,7 @@ export class Screens {
   private readonly original = new Map<AbstractMesh, AbstractMesh["material"]>();
   /** Screens whose texture must be mirrored horizontally to read correctly. */
   private readonly flipped = new Map<AbstractMesh, boolean>();
+  private readonly content = new Map<AbstractMesh, string>();
   /** Own copies made for instanced screens: copy -> the hidden instance. */
   private readonly copies = new Map<AbstractMesh, AbstractMesh>();
 
@@ -53,7 +55,8 @@ export class Screens {
   }
 
   /** Put live content on every screen mesh in a freshly loaded model. */
-  adopt(meshes: AbstractMesh[], content: Map<string, ScreenContent>) {
+  adopt(meshes: AbstractMesh[], content: Map<string, ScreenContent>): AbstractMesh[] {
+    const dressed: AbstractMesh[] = [];
     for (const found of meshes) {
       const c = content.get(found.name);
       if (!c || found.getTotalVertices() === 0) continue;
@@ -89,8 +92,15 @@ export class Screens {
       mat.diffuseTexture = this.orient(mesh, card(this.scene, titleFor(c), subtitleFor(c)));
       this.original.set(mesh, mesh.material);
       mesh.material = mat;
+      dressed.push(mesh);
       void this.fill(mat, mesh, c);
     }
+    return dressed;
+  }
+
+  /** The picture, video or page its property put on a screen, once known. */
+  shows(mesh: AbstractMesh): string | null {
+    return this.content.get(mesh) ?? null;
   }
 
   release(meshes: AbstractMesh[]) {
@@ -106,6 +116,7 @@ export class Screens {
       mat?.dispose();
       m.material = this.original.get(m) ?? null;
       this.original.delete(m);
+      this.content.delete(m);
     }
     for (const [copy, instance] of [...this.copies]) {
       if (!meshes.includes(instance)) continue;
@@ -128,6 +139,7 @@ export class Screens {
       }
     }
     if (!url || !this.api) return;
+    this.content.set(mesh, url);
     const yt = url.match(/(?:youtube\.com\/(?:watch\?v=|embed\/)|youtu\.be\/)([\w-]{6,})/);
     const media = yt ? `https://i.ytimg.com/vi/${yt[1]}/hqdefault.jpg` : /\.(jpe?g|png|gif|webp|mp4|webm)(\?|$)/i.test(url) ? url : null;
     if (!media) return; // a page: keep the title card
@@ -175,12 +187,13 @@ interface ZoneData {
 }
 
 function titleFor(c: ScreenContent): string {
-  if (c.kind === "zone") return c.pavilionName;
+  if (c.kind === "zone") return c.pavilionName && c.pavilionName !== "undefined" ? c.pavilionName : "Emerald City";
   if (c.kind === "html") return "Welcome to Emerald City";
   try {
     const u = new URL(c.url);
     if (/radio/.test(u.pathname)) return "Hub Culture Radio";
     if (/youtube|youtu\.be/.test(u.hostname)) return "Video";
+    if (roomSlug(c.url)) return labelOf("", c);
     const last = decodeURIComponent(u.pathname.split("/").filter(Boolean).pop() ?? "").replace(/[-_]+/g, " ");
     return last ? last.replace(/\b\w/g, (ch) => ch.toUpperCase()) : u.hostname;
   } catch {
@@ -189,9 +202,9 @@ function titleFor(c: ScreenContent): string {
 }
 
 function subtitleFor(c: ScreenContent): string {
-  if (c.kind === "zone") return `${c.zoneName} · click to open`;
-  if (c.kind === "html") return c.html.replace(/<[^>]+>/g, "").slice(0, 60);
-  return /live\./.test(c.url) ? "Live · click to join" : "Click to open";
+  if (c.kind === "zone") return c.zoneName && c.zoneName !== "undefined" ? c.zoneName : "Open";
+  if (c.kind === "html") return plainText(c.html).slice(0, 60);
+  return roomSlug(c.url) ? "Video room · open to join" : "Open";
 }
 
 /** An emerald title card. */

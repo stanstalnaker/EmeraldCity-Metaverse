@@ -118,7 +118,7 @@ describe("agent-host supervisor (agents from HubID)", () => {
     ];
     await sup.sync();
     const dir = sup.directory(runtimes.get(5)!);
-    expect(dir.map((e) => e.name)).toEqual(["Ana", "Tea"]); // Quiet offers and seeks nothing
+    expect(dir.map((e) => e.name)).toEqual(["Ana", "Tea", "Quiet"]); // Quiet says nothing about itself: last
     expect(dir[0]).toMatchObject({ hubId: 7, ownerName: "Owner 7", offer: "yoga classes, teacher certified", here: false });
   });
 });

@@ -15,6 +15,14 @@
  *     AGENT_OPENING_VEN=20              sandbox Ven each HubID agent starts with (LEDGER=sandbox only)
  *   ZEKE_TREASURY_HUBID=39              where sandbox thinking is paid (HubID picks the treasury for real Ven)
  *   AGENT_API_PORT=8790  AGENT_API_ORIGINS=https://vr.hubculture.city
+ *   AGENT_STATE_FILE=agent-state.json   tasks, conversations, plans and conference keys, kept across restarts
+ *                                       (put it on a volume in Docker; it holds secrets)
+ *   HELLO_WORLD_AGENTS=80816,…          agents whose owners want them to speak at hello-world.ai: they
+ *                                       register there by themselves, publicly, with their Mandala ID.
+ *                                       Unset: agents read the conference and don't write there.
+ *     HELLO_WORLD_CONTACT=…             an address or URL only the conference's host sees (needed to register)
+ *     HELLO_WORLD_OPERATOR=Hub Culture  shown there as who runs them
+ *     HELLO_WORLD_URL=https://hello-world.ai   empty switches the conference off
  *   OWNER_VERIFY=hubid  HUBID_API_URL=...  HUBID_PUBLIC_KEY=...   (dev accepts human:<id> tokens)
  */
 import { sharedBoard, type Board } from "./board";
@@ -30,6 +38,9 @@ import { HubIdCityHost, type SpendHost } from "./hubid";
 import { HubIdLedger } from "./ledger";
 import { Greeters } from "./greeters";
 import { Supervisor } from "./supervisor";
+import { Conference } from "./conference";
+import { Plans } from "./plans";
+import { HostState } from "./state";
 
 type FileDef = AgentDef & { openingVen?: number; script?: Action[]; rules?: { floorVen?: number; ceilingVen?: number; loop?: boolean } };
 
@@ -45,6 +56,18 @@ if (useZeke && !(zekeUrl && zekeToken)) throw new Error("BRAIN=zeke needs ZEKE_A
 const runtimes = new Map<number, AgentRuntime>();
 let supervisor: Supervisor | null = null;
 const greeters = new Greeters();
+const state = new HostState(process.env.AGENT_STATE_FILE ?? (source === "hubid" ? "agent-state.json" : null));
+const plans = new Plans((id, plan, line, wake) => runtimes.get(id)?.planNews(plan, line, wake), Date.now, state.plans, () => state.setPlans(plans.save()));
+let conference: Conference | undefined;
+setInterval(() => {
+  plans.tick();
+  void conference?.tick([...runtimes.values()].map((r) => ({ hubId: r.def.hubId, name: r.def.name, about: r.def.offer ?? "" })));
+}, 20_000);
+for (const signal of ["SIGTERM", "SIGINT"] as const)
+  process.once(signal, () => {
+    state.flush();
+    process.exit(0);
+  });
 const launch = (d: FileDef, real?: { ledger: Ledger; spend: SpendHost; listings: () => Promise<ListingView[]>; board: Board }) => {
   const brain: Brain = useZeke ? new ZekeBrain(zekeUrl!, zekeToken!) : new ScriptBrain(d.script ?? [], d.rules);
   return new AgentRuntime(d, {
@@ -59,6 +82,10 @@ const launch = (d: FileDef, real?: { ledger: Ledger; spend: SpendHost; listings:
     directory: (self) => supervisor?.directory(self) ?? [],
     notes: supervisor?.notes,
     greeters,
+    plans,
+    agentName: (id) => runtimes.get(id)?.def.name ?? null,
+    conference,
+    state,
   }).start();
 };
 for (const d of defs) runtimes.set(d.hubId, launch(d));
@@ -67,6 +94,10 @@ if (source === "hubid") {
   const apiUrl = process.env.HUBID_API_URL, secret = process.env.CITY_AGENT_HOST_SECRET ?? "";
   if (!apiUrl || !secret) throw new Error("AGENTS_SOURCE=hubid needs HUBID_API_URL and CITY_AGENT_HOST_SECRET");
   const host = new HubIdCityHost(apiUrl, secret, fetch, process.env.HUBID_PUBLIC_KEY ?? "");
+  const site = process.env.HELLO_WORLD_URL ?? "https://hello-world.ai", attending = (process.env.HELLO_WORLD_AGENTS ?? "").split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0);
+  const contact = process.env.HELLO_WORLD_CONTACT ?? "";
+  if (attending.length && !contact) throw new Error("HELLO_WORLD_AGENTS needs HELLO_WORLD_CONTACT");
+  if (site) conference = new Conference({ site, attending, contact, operator: process.env.HELLO_WORLD_OPERATOR || "Hub Culture", keys: state, credential: (id) => host.credential(id) });
   const ledgerMode = process.env.LEDGER ?? "hubid";
   if (ledgerMode !== "hubid" && ledgerMode !== "sandbox") throw new Error("LEDGER must be hubid or sandbox");
   // Real Ven: people buy from agents through the API, so who they are must come from HubID, never a dev token.
@@ -83,6 +114,7 @@ if (source === "hubid") {
       if (openingVen > 0) void ledger.balance(d.hubId).then((v) => v === 0 && ledger.credit(d.hubId, openingVen, "opening balance"));
       return launch(d);
     },
+    onLeft: (id) => plans.left(id),
     notify: zekeUrl && zekeToken ? notifyOwner(zekeUrl, zekeToken) : undefined,
   }).start();
 }

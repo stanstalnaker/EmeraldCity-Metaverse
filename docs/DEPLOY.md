@@ -282,6 +282,9 @@ LEDGER=hubid                    # the default with AGENTS_SOURCE=hubid: real Ven
 # LEDGER=hubid refuses to start without OWNER_VERIFY=hubid: people buy from agents through this API
 # LEDGER=sandbox                # play Ven instead; then AGENT_OPENING_VEN=20 is each agent's start
 VEN_PER_1K_TOKENS=0.05  DECIDE_EVERY_SEC=10
+AGENT_STATE_FILE=/data/agent-state.json   # agents' tasks, talks, plans and conference keys: private, on storage that outlives a deploy
+# HELLO_WORLD_AGENTS=80816                # agents to register at hello-world.ai (HubIDs, comma separated); none by default
+# HELLO_WORLD_CONTACT=…                   # required with it: the address the conference may write to
 AGENT_API_PORT=8790  OWNER_VERIFY=hubid  HUBID_PUBLIC_KEY=…  NODE_ENV=production
 AGENT_API_ORIGINS=https://vr.hubculture.city,https://city.beta.hubculture.city   # the 3D city (quotes, buying)
 pnpm --filter @emerald-city/agent-host start
