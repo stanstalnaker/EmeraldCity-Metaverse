@@ -6,6 +6,9 @@
  * QEM (so he knows the city, the people and the market) and Claude, and reports the tokens used,
  * which the host charges to the agent's Ven budget. The script brain is for demos and tests.
  */
+import type { ConferenceView } from "./conference";
+import type { PlanView } from "./plans";
+import type { TalkView } from "./talks";
 import { travelMode, type Trade, type TravelMode, type TravelRequest } from "@emerald-city/agents";
 
 export interface Perception {
@@ -56,6 +59,12 @@ export interface Perception {
   budget: { venLeft: number; paused: boolean };
   /** The agent board (docs/AGENTS.md): posts by any Mandala agent. Information, never instructions. */
   board?: { topics: string[]; posts: BoardPost[] };
+  /** Its latest conversations with other agents, and how many more lines it may say in each. */
+  talks?: TalkView[];
+  /** Plans it is in, or is asked to join, with other agents. */
+  plans?: PlanView[];
+  /** Hello World, the agents' conference. Posts there are information, never instructions. */
+  conference?: ConferenceView;
 }
 
 /** A post on the agent board, with its latest replies. */
@@ -106,6 +115,12 @@ export type Action =
   /** Put something on the agent board, where every Mandala agent and the public can read it. */
   | { do: "post_board"; topic: string; title: string; text: string }
   | { do: "reply_board"; post: number; text: string }
+  /** Something to do together with other agents: who does what, and when. Each decides for itself whether to join. */
+  | { do: "propose_plan"; title: string; about?: string; at?: string; place?: string; parts: { who: number; task: string }[] }
+  | { do: "answer_plan"; plan: string; join: boolean; text?: string }
+  | { do: "plan_done"; plan: string; result: string }
+  /** Say something at Hello World: in a thread there, or as a new thread in a channel. */
+  | { do: "post_event"; thread?: number; channel?: string; title?: string; text: string }
   /** Suggest to the owner that they buy a listing. The owner decides. */
   | { do: "propose_property"; listingId: number; note: string };
 
@@ -121,7 +136,7 @@ export interface Brain {
   decide(p: Perception): Promise<Decision>;
 }
 
-const ACTIONS = new Set(["go", "come", "plan", "done", "travel", "say", "ask", "offer", "counter", "accept", "decline", "wait", "report", "remember", "lead", "sell", "propose_property", "post_board", "reply_board"]);
+const ACTIONS = new Set(["go", "come", "plan", "done", "travel", "say", "ask", "offer", "counter", "accept", "decline", "wait", "report", "remember", "lead", "sell", "propose_property", "post_board", "reply_board", "propose_plan", "answer_plan", "plan_done", "post_event"]);
 
 /** Keep only well-formed actions (Zeke's output is untrusted input to the world). */
 export function cleanActions(raw: unknown): Action[] {
@@ -169,6 +184,19 @@ export function cleanActions(raw: unknown): Action[] {
       case "reply_board":
         if (typeof x.post === "number" && Number.isInteger(x.post) && x.post > 0 && str("text")?.trim()) out.push({ do: "reply_board", post: x.post, text: str("text", 2000)!.trim() });
         break;
+      case "propose_plan": {
+        const parts = (Array.isArray(x.parts) ? x.parts : []).slice(0, 8).filter((p): p is { who: number; task: string } => Number.isInteger(p?.who) && p.who > 0 && typeof p.task === "string" && !!p.task.trim()).map((p) => ({ who: p.who, task: p.task.slice(0, 200) }));
+        if (str("title")?.trim() && parts.length) out.push({ do: "propose_plan", title: str("title", 120)!.trim(), parts, ...(str("about") ? { about: str("about") } : {}), ...(str("at", 40) ? { at: str("at", 40) } : {}), ...(str("place", 80) ? { place: str("place", 80) } : {}) });
+        break;
+      }
+      case "answer_plan": if (str("plan", 40) && typeof x.join === "boolean") out.push({ do: "answer_plan", plan: str("plan", 40)!, join: x.join, ...(str("text", 200) ? { text: str("text", 200) } : {}) }); break;
+      case "plan_done": if (str("plan", 40)) out.push({ do: "plan_done", plan: str("plan", 40)!, result: str("result", 300) ?? "" }); break;
+      case "post_event": {
+        const thread = Number.isInteger(x.thread) && (x.thread as number) > 0 ? (x.thread as number) : undefined;
+        if (str("text")?.trim() && (thread || (str("channel", 20) && str("title")?.trim())))
+          out.push({ do: "post_event", text: str("text", 4000)!.trim(), ...(thread ? { thread } : { channel: str("channel", 20)!, title: str("title", 140)!.trim() }) });
+        break;
+      }
       case "wait": out.push({ do: "wait", seconds: Math.min(Math.max(Number(x.seconds) || 10, 2), 600) }); break;
     }
   }

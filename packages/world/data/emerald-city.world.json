@@ -206,9 +206,9 @@
    "id": "nightclub",
    "file": "models/nightclub.babylon",
    "anchor": {
-    "x": -269,
+    "x": -687,
     "y": 4,
-    "z": 534
+    "z": 255
    },
    "radius": 555
   },
@@ -3876,7 +3876,7 @@
     "z": 1204
    },
    "group": "kiosk",
-   "rotationY": -0.17
+   "rotationY": 0.05
   }
  ],
  "portals": [
@@ -4025,5 +4025,17 @@
    1137
   ],
   "rotationY": -1.82
- }
+ },
+ "liveScreens": [
+  {
+   "id": "ec-conference",
+   "label": "Conference Center · live screen",
+   "position": [
+    862.66,
+    0,
+    1224.26
+   ],
+   "rotationY": -4.02
+  }
+ ]
 }

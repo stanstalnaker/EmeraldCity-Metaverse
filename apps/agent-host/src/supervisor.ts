@@ -23,6 +23,8 @@ export interface SupervisorOptions {
   defaults: Pick<AgentDef, "venPer1kTokens" | "decideEverySec">;
   /** Tell the owner on Telegram (zeke-ai-server /agents/notify). */
   notify?: (def: AgentDef, kind: "report" | "lead", text: string) => Promise<void>;
+  /** An agent left the city, or changed hands. */
+  onLeft?: (hubId: number) => void;
   pollMs?: number;
   inboxMs?: number;
   log?: (line: string) => void;
@@ -53,13 +55,13 @@ export class Supervisor {
     for (const [id, rt] of this.o.runtimes) {
       if (id === self.def.hubId) continue;
       const rec = this.records.get(id);
-      if (!rt.def.offer && !rt.def.seeking) continue;
       out.push({ hubId: id, name: rt.def.name, ownerName: rec?.owner.name ?? rt.def.ownerName ?? "", offer: rt.def.offer ?? "", seeking: rt.def.seeking ?? "", island: rt.islandSlug, here: rt.islandSlug === self.islandSlug });
     }
     // Those on the same island first, then anyone whose offer or seeking shares words with ours.
     const words = (s: string) => new Set(s.toLowerCase().match(/[a-z]{4,}/g) ?? []);
     const mine = words(`${self.def.seeking ?? ""} ${self.def.offer ?? ""} ${self.def.goals ?? ""}`);
-    const score = (e: DirectoryEntry) => (e.here ? 10 : 0) + [...words(`${e.offer} ${e.seeking}`)].filter((w) => mine.has(w)).length;
+    // (one that says nothing about itself comes last, but can still be asked along)
+    const score = (e: DirectoryEntry) => (e.offer || e.seeking ? 0 : -20) + (e.here ? 10 : 0) + [...words(`${e.offer} ${e.seeking}`)].filter((w) => mine.has(w)).length;
     return out.sort((a, b) => score(b) - score(a));
   };
 
@@ -96,6 +98,7 @@ export class Supervisor {
         rt.log("travelled", now ? "Has a new owner" : "Called home by its owner");
         rt.stop();
         this.o.runtimes.delete(id);
+        this.o.onLeft?.(id);
         this.records.delete(id);
         this.tokenRenewAt.delete(id);
         this.log(`stopped agent ${id}`);

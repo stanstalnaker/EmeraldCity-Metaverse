@@ -1,4 +1,5 @@
 import { Vector3, type UniversalCamera } from "./babylon";
+import { closePanel } from "./screen-panel";
 import { setButton } from "./ui";
 
 /**
@@ -97,12 +98,8 @@ export function setupHud(o: { camera: UniversalCamera; assetBase: string; onTele
   }
 
   // Screen panel
-  $("screen-close").onclick = () => {
-    $("screen").style.display = "none";
-    // Stop any radio or video first: a removed media element can keep playing.
-    $("screen-body").querySelectorAll("audio,video").forEach((m) => (m as HTMLMediaElement).pause());
-    $("screen-body").innerHTML = "";
-  };
+  $("screen-close").onclick = closePanel;
+  $("screen").onclick = (e) => e.target === $("screen") && closePanel(); // beside the panel
   window.addEventListener("keydown", (e) => {
     const t = e.target as HTMLElement | null;
     if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;

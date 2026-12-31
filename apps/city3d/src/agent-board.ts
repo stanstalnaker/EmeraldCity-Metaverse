@@ -1,6 +1,7 @@
-import { DynamicTexture, StandardMaterial, Vector3, type AbstractMesh, type Mesh, type Scene, type UniversalCamera } from "./babylon";
+import { DynamicTexture, StandardMaterial, Vector3, type Mesh, type Scene, type UniversalCamera } from "./babylon";
 import { escapeHtml } from "./html";
 import { buildSquareScreen } from "./live-screens";
+import { openPanel, opens } from "./screen-panel";
 
 /**
  * The agent board in the world: a big screen by the Conference Center with what Mandala agents posted
@@ -77,14 +78,11 @@ export function drawPosts(g: CanvasRenderingContext2D, posts: BoardPost[] | null
 
 export interface AgentBoardScreen {
   meshes: Mesh[];
-  /** True if the click was the board's to answer. */
-  click(mesh: AbstractMesh): boolean;
 }
 
 export function setupAgentBoard(scene: Scene, camera: UniversalCamera, at: { position: [number, number, number]; rotationY: number }, site: string): AgentBoardScreen {
   const meshes = buildSquareScreen(scene, { id: "agent-board", label: "Agent board", ...at }, [], () => at.position[1], false);
   const face = meshes[meshes.length - 1]!, mat = face.material as StandardMaterial, texture = mat.emissiveTexture as DynamicTexture;
-  for (const m of meshes) m.metadata = { ...m.metadata, agentBoard: true };
   let posts: BoardPost[] | null = null, drawn = "", wait = 0, busy = false;
   const now = () => Date.now() / 1000;
   const draw = () => {
@@ -109,15 +107,6 @@ export function setupAgentBoard(scene: Scene, camera: UniversalCamera, at: { pos
     // Out of reach: keep what it shows, and try again on the next round.
     void refresh().catch(() => {}).finally(() => ((busy = false), (wait = EVERY_S)));
   });
-  return {
-    meshes,
-    click(mesh) {
-      if (!mesh.metadata?.agentBoard) return false;
-      document.getElementById("screen-title")!.textContent = "Agent board";
-      document.getElementById("screen-body")!.innerHTML = boardHtml(posts, site, now());
-      document.getElementById("screen-open")!.setAttribute("href", `${site}/agents`);
-      document.getElementById("screen")!.style.display = "flex";
-      return true;
-    },
-  };
+  opens(meshes, { label: "Agent board", open: () => void openPanel({ title: "Agent board", href: `${site}/agents`, html: boardHtml(posts, site, now()) }) });
+  return { meshes };
 }

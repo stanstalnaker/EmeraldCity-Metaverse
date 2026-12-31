@@ -1,8 +1,8 @@
 /**
- * Zeke walking the worlds. In every world room he hosts, Zeke makes rounds between the places that
- * matter (Arrival, the plazas, the nightclub; in Davos the Hub Culture pavilions), along the real
- * streets where a town is mapped, pausing at each stop. When someone speaks to him he walks over
- * to them and stays a while; when someone arrives he greets them and says where he is.
+ * Where Zeke is in the worlds. In every world room he hosts he has a post beside the arrival point, so
+ * whoever arrives finds him there. He answers from it, however far away the person asking is. He leaves
+ * it when somebody asks him to come or to go somewhere, or walks along with somebody he is talking to,
+ * and comes straight back afterwards. With `stroll` he makes rounds of the places that matter instead.
  *
  * One presence connection, many rooms: Zeke is in each world at once, as befits an AI.
  */
@@ -20,7 +20,7 @@ export interface Stop {
   say?: string;
 }
 
-/** Where Zeke goes in each world. Worlds not listed use their Hub Culture pavilions and arrival point. */
+/** The places on Zeke's rounds in each world. Worlds not listed use their Hub Culture pavilions and arrival point. */
 export const ROUNDS: Record<string, Stop[]> = {
   "emerald-city": [
     { label: "Arrival", x: 55, z: 391, stay: 150, say: "Welcome to Emerald City. I'm Zeke. Ask me anything: say my name in chat, or click me." },
@@ -67,6 +67,8 @@ export interface RoundsOptions {
   /** Zeke's own HubID, so he doesn't list himself among the people here. */
   selfHubId?: () => number | undefined;
   worlds: WorldInfo[];
+  /** Make rounds of the world, on foot, rather than stay at the arrival point. */
+  stroll?: boolean;
   /** Walking pace in m/s. */
   speed?: number;
   /** Seconds Zeke stays with someone, at least. While they are still about, he stays on (see STILL_HERE_S). */
@@ -78,6 +80,8 @@ export interface RoundsOptions {
 interface WorldState {
   w: WorldInfo;
   stops: Stop[];
+  /** His place beside the arrival point, facing whoever arrives; null when he makes rounds. */
+  post: (Stop & { heading: number }) | null;
   next: number;
   at: XZ;
   heading: number;
@@ -96,6 +100,10 @@ interface WorldState {
 const STILL_HERE_S = 5 * 60;
 /** Someone who spoke to him within this long is in a conversation: a mere arrival doesn't end it (s). */
 const TALKING_S = 3 * 60;
+/** Someone this close to him is standing with him: he turns to them when they speak or arrive (m). */
+export const NEAR_M = 40;
+/** At his post he looks up again this often (s). */
+const POST_S = 30;
 
 export class ZekeRounds {
   /** When each person last moved or spoke, by room and HubID. */
@@ -109,8 +117,9 @@ export class ZekeRounds {
     this.now = o.now ?? Date.now;
     for (const w of o.worlds) {
       const stops = ROUNDS[w.slug] ?? defaultStops(w);
-      const first = stops[0] ?? { label: "Arrival", x: w.arrival.x, z: w.arrival.z, stay: 120 };
-      this.states.set(w.room, { w, stops: stops.length ? stops : [first], next: 0, at: [first.x, first.z], heading: 0, trip: null, lift: 0, goal: { stop: first }, replannedAt: 0, waitUntil: 0, announced: new Map(), lastSent: 0 });
+      const post = o.stroll ? null : postOf(w);
+      const first = post ?? stops[0] ?? { label: "Arrival", x: w.arrival.x, z: w.arrival.z, stay: 120 };
+      this.states.set(w.room, { w, stops: stops.length ? stops : [first], post, next: 0, at: [first.x, first.z], heading: post?.heading ?? 0, trip: null, lift: 0, goal: { stop: first }, replannedAt: 0, waitUntil: 0, announced: new Map(), lastSent: 0 });
     }
   }
 
@@ -240,7 +249,7 @@ export class ZekeRounds {
    * arriving elsewhere doesn't end it. Returns false when he isn't going (can't see them, too far, or busy).
    */
   attend(room: string, hubId: number, opts: { maxDistance?: number; mode?: TravelRequest; requested?: boolean; spoken?: boolean } = {}): boolean {
-    const { maxDistance = 400, mode = "auto", requested = false, spoken = false } = opts;
+    const { maxDistance = NEAR_M, mode = "auto", requested = false, spoken = false } = opts;
     const s = this.states.get(room);
     const p = this.where.get(room)?.get(hubId);
     if (!s || !p) return false;
@@ -262,6 +271,22 @@ export class ZekeRounds {
     s.waitUntil = this.now() + (this.o.attendS ?? 180) * 1000;
     this.headFor(s, p);
     return true;
+  }
+
+  /** Whether he goes along with the person he is with: they asked him to, or they are in conversation. */
+  private accompanies(s: WorldState): boolean {
+    return !s.post || !!s.goal?.requested || this.now() - (s.goal?.spokeAt ?? -Infinity) < TALKING_S * 1000;
+  }
+
+  /** Back to his post, whichever way is quickest. */
+  private goHome(s: WorldState) {
+    const post = s.post!, d = Math.hypot(post.x - s.at[0], post.z - s.at[1]);
+    s.goal = { stop: post };
+    s.trip = d > 1 ? this.journey(s, [post.x, post.z], "auto") : null;
+    if (s.trip) return;
+    s.heading = post.heading;
+    s.waitUntil = this.now() + POST_S * 1000;
+    this.send(s, true);
   }
 
   /** Plan the trip to stand 3 m short of where a person is now, facing them. */
@@ -287,6 +312,11 @@ export class ZekeRounds {
     for (const [room, s] of this.states) {
       const person = s.goal?.person;
       const p = person !== undefined ? this.where.get(room)?.get(person) : undefined;
+      // Somebody he only greeted has walked on: he stays for the next to arrive.
+      if (p && !this.accompanies(s) && Math.hypot(p[0] - s.at[0], p[1] - s.at[1]) > (s.trip ? NEAR_M : 15)) {
+        this.goHome(s);
+        continue;
+      }
       if (s.trip) {
         // They moved on while he was coming: re-aim at where they are now (at most every 2 s).
         if (p && Math.hypot(p[0] - s.trip.to[0], p[1] - s.trip.to[1]) > 8 && now - s.replannedAt > 2000) this.headFor(s, p);
@@ -301,6 +331,7 @@ export class ZekeRounds {
           s.lift = 0;
           const stop = s.goal?.stop;
           if (stop) {
+            if (stop === s.post) s.heading = s.post.heading;
             s.waitUntil = now + stop.stay * 1000;
             if (stop.say && this.peopleIn(room) > 0 && now - (s.announced.get(stop.label) ?? -Infinity) > (this.o.announceEveryMs ?? 10 * 60_000)) {
               s.announced.set(stop.label, now);
@@ -332,6 +363,10 @@ export class ZekeRounds {
         s.waitUntil = now + 20_000;
         continue;
       }
+      if (s.post) {
+        this.goHome(s);
+        continue;
+      }
       // On to the next stop of his rounds, on foot.
       const stop = s.stops[s.next]!;
       s.next = (s.next + 1) % s.stops.length;
@@ -357,6 +392,13 @@ export class ZekeRounds {
     const [x, z] = s.at;
     this.o.agent.move(s.w.room, { local: { x: +x.toFixed(2), y: +(s.w.ground(x, z) + s.lift).toFixed(2), z: +z.toFixed(2) }, heading: +s.heading.toFixed(3) });
   }
+}
+
+/** Zeke's post: a few steps in front of where people arrive, to the right, looking at them. */
+export function postOf(w: Pick<WorldInfo, "arrival">): Stop & { heading: number } {
+  const { x, z, heading: h } = w.arrival, ahead = 3, right = 3;
+  const px = x + ahead * Math.sin(h) + right * Math.cos(h), pz = z + ahead * Math.cos(h) - right * Math.sin(h);
+  return { label: "Arrival", x: px, z: pz, stay: POST_S, heading: Math.atan2(x - px, z - pz) };
 }
 
 /** A world's Hub Culture pavilions (and landmarks), starting and ending at its arrival point. */

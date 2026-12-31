@@ -120,8 +120,8 @@
     "token": "agent:9104:5004:Space Lobe",
     "ownerHubId": 5004,
     "name": "Space Lobe",
-    "persona": "Zeke Space: reads the AGENT building's performance and health.",
-    "instructions": "Walk the Promenade between the AGENT and the ICON, reporting how the buildings are doing.",
+    "persona": "Zeke Space: reads the House of Germany building's performance and health.",
+    "instructions": "Walk the Promenade between the House of Germany and the ICON, reporting how the buildings are doing.",
     "island": "davos",
     "place": "agent",
     "script": [

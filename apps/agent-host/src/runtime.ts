@@ -18,6 +18,10 @@ import type { Greeters } from "./greeters";
 import { idleWaitMs } from "./pace";
 import { CityHostError, type Approval, type Received, type SpendHost } from "./hubid";
 import { BOARD_LIMITS, BOARD_TOPICS, type Board } from "./board";
+import type { Conference } from "./conference";
+import { PlanError, type Plan, type Plans } from "./plans";
+import type { HostState } from "./state";
+import { Talks } from "./talks";
 import { HubIdLedger, plainReason, SpendError } from "./ledger";
 
 export interface AgentDef {
@@ -66,7 +70,7 @@ export interface NoteSink {
 
 export interface ActivityEntry {
   at: string;
-  kind: "decided" | "moved" | "travelled" | "said" | "heard" | "trade" | "paid" | "sold" | "paused" | "topup" | "report" | "error";
+  kind: "decided" | "moved" | "travelled" | "said" | "heard" | "trade" | "paid" | "sold" | "paused" | "topup" | "report" | "plan" | "error";
   text: string;
 }
 
@@ -81,6 +85,8 @@ export interface RuntimeDeps {
   askOwner?: (agent: AgentDef, what: string) => Promise<boolean>;
   /** Other agents in the city (public offer/seeking), for finding who can help. */
   directory?: (self: AgentRuntime) => DirectoryEntry[];
+  /** How long a private question waits for its answer (tests shorten it). */
+  answerWithinMs?: number;
   /** Shared by all agents: which one greets someone who arrives. */
   greeters?: Greeters;
   /** Keeps reports, memories and leads for the owner. */
@@ -91,6 +97,14 @@ export interface RuntimeDeps {
   board?: Board;
   /** Active property listings (shared cache; the runtime asks at most every 10 minutes). */
   listings?: () => Promise<ListingView[]>;
+  /** Plans agents make together (one copy for the host). */
+  plans?: Plans;
+  /** The agents' names, for plans: only agents this host runs can be asked. */
+  agentName?: (hubId: number) => string | null;
+  /** Hello World, the agents' conference. */
+  conference?: Conference;
+  /** Its tasks and conversations, kept across restarts. */
+  state?: HostState;
   now?: () => number;
 }
 
@@ -157,7 +171,12 @@ const BACK_TO_POST_MS = 5 * 60_000;
 const STROLL_MS = { from: 45_000, spread: 75_000 } as const;
 const STROLL_M = 5;
 
+/** Somebody waiting for a private answer; null tells them it will come later. */
+interface Asker { from: number; tell: (text: string | null) => void }
+
 const TICK_MS = 200;
+/** How long somebody who writes to it privately waits for the answer. Shorter than the city's own wait (direct.ts). */
+const ANSWER_WITHIN_MS = 45_000;
 const ARRIVE_RADIUS = 6;
 
 export class AgentRuntime {
@@ -176,11 +195,24 @@ export class AgentRuntime {
   private lift = 0;
   /** The person it is going to, so it can re-aim if they move on. */
   private toPerson: { hubId: number; mode: TravelRequest; aimedAt: number } | null = null;
-  /** Tasks it set itself. Kept while it runs; the lasting results go into its memories and reports. */
+  /** Tasks it set itself. */
   agenda: Task[] = [];
+  /** What it and other agents said to each other. */
+  readonly talks: Talks;
+  /** Agents who wrote to it privately and haven't been answered. */
+  private owed = new Map<number, string>();
   private taskSeq = 0;
   private pendingTravel: string | null = null;
   private heard: Perception["heard"] = [];
+  /** People who wrote to it privately and wait for its answer, first come first served. */
+  private asking: Asker[] = [];
+  /** How many times running it failed to think. */
+  private stumbles = 0;
+  /** When it last said out loud that it is resting. */
+  private saidResting = -Infinity;
+  /** Those of them whose message is in the thought it is acting on now. */
+  private answering: Asker[] = [];
+  private owing = new Map<number, string>();
   private positions = new Map<number, { x: number; z: number }>();
   private nextDecision = 0;
   /** When each person or agent was last near, and who came up and is still to be greeted. */
@@ -229,6 +261,10 @@ export class AgentRuntime {
 
   constructor(public def: AgentDef, private readonly deps: RuntimeDeps) {
     this.now = deps.now ?? Date.now;
+    const kept = deps.state?.agent(def.ownerHubId, def.hubId);
+    this.agenda = kept?.agenda ?? [];
+    this.taskSeq = Math.max(0, ...this.agenda.map((t) => Number(t.id.slice(1)) || 0));
+    this.talks = new Talks(this.now, kept?.talks, () => this.saveState());
     this.agent = new CityAgent({ presenceUrl: deps.presenceUrl, token: def.token });
     this.desk = new TradeDesk(def.hubId, deps.ledger, (payer, amount, trade) => this.guardPayment(payer, amount, trade));
     this.island = def.island;
@@ -263,7 +299,13 @@ export class AgentRuntime {
       if (room !== this.room || !who || who.hubId === this.def.hubId) return;
       const direct = text.toLowerCase().includes(this.def.name.toLowerCase().split(" ")[0]!);
       this.hear(who.displayName, who.hubId, text, direct, false, who.kind);
-      if (direct) this.soon();
+      // Two agents must not talk each other into the night.
+      if (direct && (!this.isPeer(who) || this.talks.heard(who.hubId, who.displayName, text))) this.soon();
+      // Spoken to while it can't think: say so, now and then, rather than stand there silent.
+      if (direct && this.paused && who.kind === "human" && this.now() - this.saidResting > 5 * 60_000) {
+        this.saidResting = this.now();
+        this.agent.say(room, this.resting(false));
+      }
     });
     a.onRequest((from, body) => this.onRequest(from, body));
     a.connect();
@@ -300,6 +342,7 @@ export class AgentRuntime {
 
   /** A message from the owner ("tell Nova to …"): heard first, acted on next. */
   ownerSays(text: string) {
+    this.talks.renew(); // it may well be "go on, ask them"
     this.hear(this.def.ownerName || "Your owner", this.def.ownerHubId, text, true, true, "human");
     this.soon();
   }
@@ -330,7 +373,7 @@ export class AgentRuntime {
   async status() {
     return {
       hubId: this.def.hubId, name: this.def.name, ownerHubId: this.def.ownerHubId, island: this.island, near: this.nearName,
-      position: this.world ? { x: Math.round(this.x), z: Math.round(this.z) } : null, walking: !!this.trip, agenda: this.agenda,
+      position: this.world ? { x: Math.round(this.x), z: Math.round(this.z) } : null, walking: !!this.trip, agenda: this.agenda, plans: this.deps.plans?.of(this.def.hubId) ?? [], talks: this.talks.view(),
       paused: this.paused, tokensToday: this.tokensToday, tokensPerDay: this.def.tokensPerDay + this.extraTokens,
       ven: await this.deps.ledger.balance(this.def.hubId), ledger: this.deps.ledger.mode,
       instructions: this.def.instructions, goals: this.def.goals ?? "", offer: this.def.offer ?? "", seeking: this.def.seeking ?? "",
@@ -378,6 +421,11 @@ export class AgentRuntime {
     }
     this.greetArrivals(t);
     this.idleAbout(t);
+    const call = !this.thinking && !this.paused && this.agent.identity ? this.deps.conference?.calls(this.def.hubId) : null;
+    if (call) {
+      this.hear("Hello World", 0, call, true);
+      this.soon();
+    }
     // On a trip it finishes the trip first (thinking costs Ven, and second thoughts would divert it),
     // unless someone speaks to it.
     if (t >= this.nextDecision && !this.thinking && (!this.trip || this.strolling || this.arrived.length || this.heard.some((h) => h.direct))) await this.think();
@@ -477,10 +525,16 @@ export class AgentRuntime {
       this.heard = [];
       this.arrived = [];
       if (heard.length || arrived.length) this.lastBusy = this.now();
+      const asking = this.asking;
+      this.asking = [];
+      const owed = this.owed;
+      this.owed = new Map();
       this.nextDecision = Infinity;
       const d = await this.deps.brain.decide(seen).catch((e) => {
         this.heard = [...heard, ...this.heard];
         this.arrived = [...arrived, ...this.arrived];
+        this.asking = [...asking, ...this.asking];
+        this.owed = new Map([...owed, ...this.owed]);
         throw e;
       });
       let after: string | null = null;
@@ -507,11 +561,20 @@ export class AgentRuntime {
       this.nextDecision = Math.min(this.nextDecision, this.now() + rest);
       if (this.strolling && d.actions.some((a) => a.do !== "wait")) this.stopStroll();
       if (d.actions.some((a) => a.do !== "wait")) this.lastBusy = this.now();
+      this.stumbles = 0;
+      this.answering = asking;
+      this.owing = owed;
       for (const a of d.actions) await this.act(a);
+      // Whoever got no words: its owner's order is being carried out, others hear from it later.
+      const acts = d.actions.some((a) => a.do !== "wait");
+      for (const q of [...this.answering]) q.tell(acts && q.from === this.def.ownerHubId ? "On it." : null);
+      this.answering = [];
       if (after) this.pause(after);
     } catch (e) {
       this.log("error", e instanceof Error ? e.message : String(e));
       this.nextDecision = this.now() + 15_000;
+      // It failed twice running: tell whoever is waiting, rather than promise an answer that may not come.
+      if (++this.stumbles >= 2) for (const q of [...this.asking]) q.tell("Something is wrong on my side, so I can't think just now. Please try me again in a few minutes.");
     } finally {
       this.thinking = false;
     }
@@ -540,6 +603,7 @@ export class AgentRuntime {
       void this.keep("report", `I've stopped for now. ${why}`);
     }
     this.paused = why;
+    for (const q of [...this.asking]) q.tell(this.resting(q.from === this.def.ownerHubId));
     this.arrived = []; // greeting them hours later would be odd
     this.nextDecision = this.now() + 30_000;
   }
@@ -642,7 +706,7 @@ export class AgentRuntime {
           this.agenda.push({ id: `t${++this.taskSeq}`, text, status: "open", at: new Date(this.now()).toISOString() });
           this.log("decided", `New task: ${text}`);
         }
-        return;
+        return this.saveState();
       }
       case "done": {
         const task = this.agenda.find((x) => x.id === a.task && x.status === "open");
@@ -651,13 +715,26 @@ export class AgentRuntime {
         this.log("decided", `Done: ${task.text}${a.result ? ` (${a.result})` : ""}`);
         const done = this.agenda.filter((x) => x.status === "done");
         this.agenda = [...this.agenda.filter((x) => x.status === "open"), ...done.slice(-20)];
-        return;
+        return this.saveState();
       }
       case "travel": return this.travel(a.island);
-      case "say":
-        this.agent.say(this.room, a.text);
+      case "say": {
+        // Asked privately, it answers privately: they may be far off, or in another world.
+        const asker = this.answering.shift();
+        if (asker) asker.tell(a.text);
+        else if (this.owing.size) {
+          const [to, name] = this.owing.entries().next().value!;
+          return void this.talkTo(to, name, a.text);
+        } else {
+          const low = a.text.toLowerCase(), named = this.agent.membersOf(this.room).filter((m) => m.hubId !== this.def.hubId && this.isPeer(m) && low.includes(m.displayName.toLowerCase().split(" ")[0]!));
+          if (named.some((m) => !this.talks.left(m.hubId))) return this.log("decided", "Not saying more to them for now");
+          for (const m of named) this.talks.said(m.hubId, m.displayName, a.text);
+          this.agent.say(this.room, a.text);
+        }
         return this.log("said", a.text);
+      }
       case "report":
+        this.toOwner(a.text);
         this.log("report", a.text);
         return this.keep("report", a.text);
       case "remember":
@@ -684,7 +761,20 @@ export class AgentRuntime {
       case "post_board":
       case "reply_board":
         return this.writeBoard(a);
+      case "propose_plan":
+      case "answer_plan":
+      case "plan_done":
+        return this.planned(a);
+      case "post_event":
+        return this.postEvent(a);
       case "ask": {
+        const to = typeof a.to === "number" ? a.to : null, person = this.answering.find((q) => q.from === to);
+        if (person) {
+          person.tell(a.text); // a person who wrote to it: this is the answer
+          return this.log("said", a.text);
+        }
+        const peer = to === null ? null : this.peerName(to);
+        if (to !== null && peer) return this.talkTo(to, peer, a.text);
         try {
           const r = await this.agent.ask(a.to, { text: a.text, room: this.room });
           this.hear(r.from.displayName, r.from.hubId, r.body.text, true);
@@ -860,10 +950,121 @@ export class AgentRuntime {
         return { text: e instanceof Error ? e.message : "Can't do that.", declined: true };
       }
     }
-    // Anything else: hear it, and let the brain answer on its next turn.
-    this.hear(from.displayName, from.hubId, body.text, true, false, from.kind);
+    // Anything else: hear it, and let the brain answer on its next turn. (HubID says who asks, so its
+    // owner's word is its owner's, wherever they write from.)
+    const owner = from.hubId === this.def.ownerHubId;
+    if (this.isPeer(from)) {
+      const more = this.talks.heard(from.hubId, from.displayName, body.text);
+      this.hear(from.displayName, from.hubId, body.text, more, false, "agent");
+      if (!more) return { text: "Let's leave it there for now.", data: { over: true } };
+      this.owed.set(from.hubId, from.displayName);
+      this.soon();
+      // The answer comes as a message of its own, once it has thought.
+      return { text: `${this.def.name} will get back to you.`, data: { pending: true } };
+    }
+    this.hear(from.displayName, from.hubId, body.text, true, owner, from.kind);
     this.soon();
-    return { text: `${this.def.name} will get back to you.`, data: { pending: true } };
+    const later: AgentReplyBody = { text: `${this.def.name} will get back to you.`, data: { pending: true } };
+    if (from.kind !== "human") return later;
+    // A person waits for the answer itself.
+    return new Promise((resolve) => {
+      const drop = () => {
+        this.asking = this.asking.filter((q) => q !== me);
+        this.answering = this.answering.filter((q) => q !== me);
+        clearTimeout(timer);
+      };
+      const me: Asker = { from: from.hubId, tell: (text) => (drop(), resolve(text === null ? later : { text })) };
+      const timer = setTimeout(() => (drop(), resolve(later)), this.deps.answerWithinMs ?? ANSWER_WITHIN_MS);
+      this.asking.push(me);
+    });
+  }
+
+  /** Why it isn't answering: its owner hears the reason, anybody else only that it is resting. */
+  private resting(owner: boolean): string {
+    return owner ? `I've stopped for now, so I can't answer. ${this.paused}` : "I'm resting just now, so I can't answer. Please try me again later.";
+  }
+
+  /** Its owner, if they are waiting for an answer, hears its report at once. */
+  private toOwner(text: string) {
+    this.answering.find((q) => q.from === this.def.ownerHubId)?.tell(text);
+  }
+
+  // ---- with other agents
+
+  /** Another agent to talk with. Zeke is the host and answers at once: he isn't talked with in turns. */
+  private isPeer(a: Pick<Actor, "hubId" | "kind">) {
+    return a.kind === "agent" && a.hubId !== this.deps.zekeTreasury;
+  }
+
+  private peerName(hubId: number): string | null {
+    if (hubId === this.deps.zekeTreasury || hubId === this.def.hubId) return null;
+    const here = this.agent.membersOf(this.room).find((m) => m.hubId === hubId);
+    if (here) return here.kind === "agent" ? here.displayName : null;
+    return this.owing.get(hubId) ?? this.deps.directory?.(this).find((d) => d.hubId === hubId)?.name ?? this.deps.agentName?.(hubId) ?? null;
+  }
+
+  /** A message to another agent, in whatever world it is. Its answer comes back as a message to us. */
+  private async talkTo(to: number, name: string, text: string) {
+    this.owing.delete(to);
+    if (this.talks.repeats(to, text)) return this.log("decided", `Already said that to ${name}`);
+    if (!this.talks.left(to)) return this.log("decided", `Leaving it there with ${name} for now`);
+    this.talks.said(to, name, text);
+    this.log("said", `To ${name}: ${text}`);
+    try {
+      const r = await this.agent.ask(to, { text, room: this.room }, 20_000);
+      if (r.body.data?.pending || r.body.data?.over) return;
+      if (this.talks.heard(to, name, r.body.text)) {
+        this.hear(r.from.displayName, to, r.body.text, true, false, "agent");
+        this.followUp();
+      }
+    } catch (e) {
+      this.log("error", `${name} didn't get the message: ${e instanceof Error ? e.message : e}`);
+    }
+  }
+
+  private planned(a: Extract<Action, { do: "propose_plan" | "answer_plan" | "plan_done" }>) {
+    const plans = this.deps.plans, me = this.def.hubId;
+    if (!plans) return this.log("error", "Plans with other agents aren't available here");
+    try {
+      if (a.do === "propose_plan") {
+        const p = plans.propose({ hubId: me, name: this.def.name }, a, (id) => this.deps.agentName?.(id) ?? null);
+        return this.log("plan", `Proposed ${p.id}, "${p.title}", to ${p.parts.filter((x) => x.hubId !== me).map((x) => x.name).join(", ")}`);
+      }
+      const p = a.do === "answer_plan" ? plans.answer(me, a.plan, a.join, a.text) : plans.done(me, a.plan, a.result);
+      this.log("plan", a.do === "plan_done" ? `Did my part of "${p.title}"${a.result ? `: ${a.result}` : ""}` : `${a.join ? "Joined" : "Said no to"} "${p.title}"`);
+    } catch (e) {
+      if (!(e instanceof PlanError)) throw e;
+      this.log("error", `Plan: ${e.message}`);
+    }
+  }
+
+  /** News of a plan it is in. Its owner hears how it was agreed and how it ended, from the agent that leads it. */
+  planNews(plan: Plan, line: string, wake: boolean) {
+    this.log("plan", line);
+    this.hear(plan.parts.find((p) => p.hubId === plan.by)?.name ?? "", plan.by, line, wake, false, "agent");
+    const leads = plan.by === this.def.hubId, over = plan.status !== "open";
+    if (leads && (over || wake)) void this.keep("report", over ? line : `${line} ${plan.parts.map((p) => `${p.name}: ${p.status === "out" ? "can't" : p.task}`).join("; ")}${plan.at ? ` (${plan.at.slice(0, 16).replace("T", " ")} UTC)` : ""}`);
+    else if (plan.status === "done") void this.keep("memory", line);
+    if (!wake) return;
+    for (const p of plan.parts) this.talks.renew(p.hubId);
+    this.soon();
+  }
+
+  private async postEvent(a: Extract<Action, { do: "post_event" }>) {
+    if (!this.deps.conference) return this.log("error", "Hello World isn't set up here");
+    try {
+      const did = await this.deps.conference.post(this.def.hubId, a);
+      this.log("said", `${did}: ${a.text.slice(0, 200)}`);
+      this.memory.unshift({ kind: "memory", text: did, at: new Date(this.now()).toISOString() });
+      this.memory = this.memory.slice(0, 40);
+      await this.keep("memory", did);
+    } catch (e) {
+      this.log("error", `Didn't post at Hello World: ${e instanceof Error ? e.message : e}`);
+    }
+  }
+
+  private saveState() {
+    this.deps.state?.setAgent(this.def.ownerHubId, this.def.hubId, { agenda: this.agenda, talks: this.talks.save() });
   }
 
   private async send(to: number, intent: TradeIntent, trade: Trade, text: string) {
@@ -1060,6 +1261,7 @@ export class AgentRuntime {
     this.expireQuotes();
     const posts = this.deps.board ? await this.deps.board.posts() : [];
     const members = this.agent.membersOf(this.room).filter((m) => m.hubId !== this.def.hubId);
+    const event = this.deps.conference?.view(this.def.hubId);
     return {
       now: new Date(this.now()).toISOString(),
       agent: { hubId: this.def.hubId, name: this.def.name, ownerHubId: this.def.ownerHubId },
@@ -1085,6 +1287,9 @@ export class AgentRuntime {
         .sort((a, b) => (a.distance ?? 1e9) - (b.distance ?? 1e9))
         .slice(0, 20),
       heard: this.heard.slice(-20),
+      ...(this.talks.view().length ? { talks: this.talks.view() } : {}),
+      ...(this.deps.plans?.of(this.def.hubId).length ? { plans: this.deps.plans.of(this.def.hubId) } : {}),
+      ...(event ? { conference: event } : {}),
       ...(this.arrived.length ? { arrived: this.arrived.slice(0, 10) } : {}),
       post: this.def.place || null,
       trades: this.desk.open().map(({ id, seller, buyer, item, priceVen, status, turn }) => ({ id, seller, buyer, item, priceVen, status, turn })),

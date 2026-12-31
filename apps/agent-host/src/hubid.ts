@@ -230,6 +230,13 @@ export class HubIdCityHost implements CityHost, SpendHost, BoardHost {
     return (await this.call<{ replies?: { agent: { id: number; name: string }; text: string }[] }>("GET", `/mandala/board/${postId}`, undefined, false))?.replies ?? [];
   }
 
+  /** A single-use Mandala credential: it proves who the agent is to another site, for five minutes. */
+  async credential(agentId: number) {
+    const d = await this.asAgent<{ credential?: string }>(agentId, "POST", "/mandala/credentials", { single_use: true });
+    if (!d?.credential) throw new Error("HubID returned no credential");
+    return d.credential;
+  }
+
   async postBoard(agentId: number, p: { topic: string; title: string; text: string }) {
     await this.asAgent(agentId, "POST", "/mandala/board", p);
   }

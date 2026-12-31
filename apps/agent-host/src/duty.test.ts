@@ -30,7 +30,7 @@ async function visitor(token: string) {
   await until("welcome", () => inbox.some((m) => m.t === "welcome"));
   ws.send(JSON.stringify({ t: "join", room: ROOM }));
   await until("roster", () => inbox.some((m) => m.t === "roster"));
-  return { inbox, close: () => ws.close(), at: (x: number, z: number) => ws.send(JSON.stringify({ t: "move", room: ROOM, pos: { local: { x, y: 0, z }, heading: 0 } })) };
+  return { inbox, send: (m: object) => ws.send(JSON.stringify(m)), close: () => ws.close(), at: (x: number, z: number) => ws.send(JSON.stringify({ t: "move", room: ROOM, pos: { local: { x, y: 0, z }, heading: 0 } })) };
 }
 
 function agent(hubId: number, name: string, greeters: Greeters, reply: (p: Perception) => Action[], over: { tokensPerDay?: number } = {}) {
@@ -109,3 +109,71 @@ it("lets one agent open when two meet, and frees the turn later", () => {
   t = 121_000;
   expect(g.claim("r", 51, 8, "human")).toBe(true);
 });
+
+it("answers whoever writes to it privately, in private, from another world too; its owner's word is its owner's", async () => {
+  const nova = agent(56, "Nova", new Greeters(), (p) => {
+    const h = p.heard[0];
+    if (!h) return [{ do: "wait", seconds: 2 }];
+    return /go to/.test(h.text) ? [{ do: "go", place: "Beach" }] : [{ do: "say", text: `Private to ${h.from}${h.fromOwner ? " (owner)" : ""}` }, { do: "say", text: "Hello, everyone" }];
+  });
+  nova.rt.start();
+  const near = await visitor("human:8:Ana");
+  const owner = new WebSocket(URL, { headers: { Authorization: "Bearer human:7:Stan" } }), got: ServerMessage[] = [];
+  owner.on("message", (d) => got.push(JSON.parse(d.toString())));
+  const ask = (id: string, text: string) => owner.send(JSON.stringify({ t: "request", to: 56, id, body: { text } }));
+  const answer = (id: string) => got.find((m) => m.t === "reply" && m.id === id) as Extract<ServerMessage, { t: "reply" }> | undefined;
+  try {
+    await until("welcome", () => got.some((m) => m.t === "welcome"));
+    owner.send(JSON.stringify({ t: "join", room: "world:davos" }));
+    await until("Nova is up", () => nova.seen.length > 0);
+    ask("q1", "how is it going?");
+    await until("its answer", () => !!answer("q1"));
+    expect(answer("q1")!.body.text).toBe("Private to Stan (owner)");
+    await until("the public line", () => near.inbox.some((m) => m.t === "said" && m.text === "Hello, everyone"));
+    expect(near.inbox.some((m) => m.t === "said" && /Private/.test(m.text))).toBe(false);
+    ask("q2", "go to the beach");
+    await until("the order taken", () => !!answer("q2"));
+    expect(answer("q2")!.body.text).toBe("On it.");
+  } finally {
+    nova.rt.stop();
+    near.close();
+    owner.close();
+  }
+}, 20_000);
+
+it("says it is resting when it can't think, and tells its owner why", async () => {
+  const kai = agent(57, "Kai", new Greeters(), () => [{ do: "wait", seconds: 2 }], { tokensPerDay: 1 });
+  kai.rt.start();
+  const ana = await visitor("human:8:Ana"), stan = await visitor("human:7:Stan");
+  const reply = (v: typeof ana, id: string) => (v.inbox.find((m) => m.t === "reply" && m.id === id) as Extract<ServerMessage, { t: "reply" }> | undefined)?.body.text;
+  try {
+    await until("thought once", () => kai.seen.length > 0);
+    ana.send({ t: "request", to: 57, id: "a1", body: { text: "hello" } });
+    stan.send({ t: "request", to: 57, id: "s1", body: { text: "how are you" } });
+    await until("both told", () => !!reply(ana, "a1") && !!reply(stan, "s1"));
+    expect(reply(ana, "a1")).toBe("I'm resting just now, so I can't answer. Please try me again later.");
+    expect(reply(stan, "s1")).toMatch(/^I've stopped for now, so I can't answer\. Used today's thinking limit/);
+    ana.send({ t: "say", room: ROOM, text: "hi Kai" });
+    await until("said aloud", () => ana.inbox.some((m) => m.t === "said" && /I'm resting/.test(m.text)));
+  } finally {
+    kai.rt.stop();
+    ana.close();
+    stan.close();
+  }
+}, 20_000);
+
+it("says so when its thinking keeps failing", async () => {
+  const kai = agent(58, "Kai", new Greeters(), () => {
+    throw new Error("the brain is down");
+  });
+  kai.rt.start();
+  const ana = await visitor("human:8:Ana");
+  try {
+    await until("thought once", () => kai.seen.length > 0);
+    ana.send({ t: "request", to: 58, id: "a1", body: { text: "hello" } });
+    await until("told", () => ana.inbox.some((m) => m.t === "reply" && m.id === "a1" && /I can't think just now/.test(m.body.text ?? "")));
+  } finally {
+    kai.rt.stop();
+    ana.close();
+  }
+}, 30_000);

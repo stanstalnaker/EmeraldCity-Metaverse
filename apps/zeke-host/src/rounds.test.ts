@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { TECHLODGE_PLAN } from "@emerald-city/agents";
 import { loadWorld } from "@emerald-city/agents/atlas";
 import type { Actor, Position } from "@emerald-city/core";
-import { ROUNDS, ZekeRounds } from "./rounds";
+import { NEAR_M, postOf, ROUNDS, ZekeRounds } from "./rounds";
 
 function fakeAgent(people: Actor[] = []) {
   const moves: { room: string; pos: Position }[] = [];
@@ -22,7 +22,7 @@ describe("Zeke's rounds", () => {
     const ec = loadWorld("emerald-city")!;
     let t = 0;
     const agent = fakeAgent([human]);
-    const r = new ZekeRounds({ agent, worlds: [ec], now: () => t, speed: 50 });
+    const r = new ZekeRounds({ agent, worlds: [ec], now: () => t, speed: 50, stroll: true });
     for (let i = 0; i < 40; i++) {
       t += 1000;
       r.tick(1);
@@ -42,7 +42,7 @@ describe("Zeke's rounds", () => {
     const davos = loadWorld("davos")!;
     let t = 0;
     const agent = fakeAgent();
-    const r = new ZekeRounds({ agent, worlds: [davos], now: () => t, speed: 20 });
+    const r = new ZekeRounds({ agent, worlds: [davos], now: () => t, speed: 20, stroll: true });
     for (let i = 0; i < 600; i++) {
       t += 1000;
       r.tick(1);
@@ -51,18 +51,18 @@ describe("Zeke's rounds", () => {
     expect(agent.moves.length).toBeGreaterThan(10);
     expect(agent.moves.every((m) => m.room === "world:davos" && Number.isFinite(m.pos.local!.y))).toBe(true);
     labels.add(r.whereIs("world:davos")!);
-    expect([...labels][0]).toMatch(/ICON|AGENT|Techlodge|Arrival/);
+    expect([...labels][0]).toMatch(/ICON|Germany|Techlodge|Arrival/);
     // Nobody there: no announcements.
     expect(agent.said).toHaveLength(0);
   });
 
-  it("walks over to someone who speaks to him and stops short of them", () => {
+  it("walks over to someone who asks him to and stops short of them", () => {
     const ec = loadWorld("emerald-city")!;
     let t = 0;
     const agent = fakeAgent([human]);
     const r = new ZekeRounds({ agent, worlds: [ec], now: () => t, speed: 10 });
     r.saw("world:emerald-city", 7, { local: { x: 100, y: 3.6, z: 392 } });
-    r.attend("world:emerald-city", 7);
+    r.attend("world:emerald-city", 7, { maxDistance: Infinity, requested: true });
     for (let i = 0; i < 20; i++) {
       t += 1000;
       r.tick(1);
@@ -115,7 +115,7 @@ describe("Zeke's rounds", () => {
     const near = (d: number) => {
       const r = new ZekeRounds({ agent, worlds: [ec], now: () => t });
       r.saw(ec.room, 7, { local: { x: 55 + d, y: 0, z: 391 } });
-      expect(r.attend(ec.room, 7, { maxDistance: Infinity })).toBe(true);
+      expect(r.attend(ec.room, 7, { maxDistance: Infinity, requested: true })).toBe(true);
       let s = 0;
       for (; s < 60 && r.body(ec.room, 7)!.distance_to_asker_m !== 3; s += 0.5) (t += 500), r.tick(0.5);
       return s;
@@ -125,7 +125,7 @@ describe("Zeke's rounds", () => {
     const r = new ZekeRounds({ agent, worlds: [ec], now: () => t });
     let x = 155;
     r.saw(ec.room, 7, { local: { x, y: 0, z: 391 } });
-    r.attend(ec.room, 7, { maxDistance: Infinity });
+    r.attend(ec.room, 7, { maxDistance: Infinity, requested: true });
     let closest = Infinity;
     for (let k = 0; k < 40; k++) {
       t += 500; x += 30;
@@ -169,5 +169,67 @@ describe("Zeke stays with people", () => {
     expect(r.attend(room, 8, { maxDistance: Infinity, spoken: true })).toBe(true);
     run(60);
     expect(r.whereIs(room)).toBe("with Ritesh");
+  });
+});
+
+describe("Zeke at his post", () => {
+  const W = "world:emerald-city";
+  const setup = () => {
+    const ec = loadWorld("emerald-city")!, agent = fakeAgent([human]);
+    let t = 0;
+    const r = new ZekeRounds({ agent, worlds: [ec], now: () => t });
+    const post = postOf(ec);
+    const away = () => { const p = agent.moves.at(-1)!.pos.local!; return Math.hypot(p.x - post.x, p.z - post.z); };
+    return { r, agent, away, post, run: (s: number) => { for (let i = 0; i < s; i++) { t += 1000; r.tick(1); } } };
+  };
+
+  it("stays at Arrival, facing whoever arrives, in every world", () => {
+    const { r, agent, away, run, post } = setup();
+    run(1800);
+    expect(away()).toBeLessThan(0.1);
+    expect(r.whereIs(W)).toBe("at Arrival");
+    expect(agent.moves.at(-1)!.pos.heading).toBeCloseTo(post.heading, 2);
+    expect(agent.said).toHaveLength(0); // the greeting is host.ts's, once a person
+    expect(r.body(W)!.places).toEqual(expect.arrayContaining(["City Hall", "the Nightclub"]));
+    for (const slug of ["emerald-city", "davos", "bermuda"]) {
+      const w = loadWorld(slug)!, p = postOf(w);
+      expect(Math.hypot(p.x - w.arrival.x, p.z - w.arrival.z)).toBeLessThan(5);
+      expect(Math.abs(w.ground(p.x, p.z) - w.ground(w.arrival.x, w.arrival.z))).toBeLessThan(1.5);
+    }
+  });
+
+  it("greets somebody without trailing after them, but goes along once they talk", () => {
+    const { r, away, run } = setup();
+    r.saw(W, 7, { local: { x: 52, y: 0, z: 388 } });
+    r.attend(W, 7, { maxDistance: NEAR_M });
+    run(5);
+    expect(r.whereIs(W)).toBe("with Stan");
+    r.saw(W, 7, { local: { x: 120, y: 0, z: 450 } });
+    run(20);
+    expect(r.whereIs(W)).toBe("at Arrival");
+    expect(away()).toBeLessThan(1);
+    r.saw(W, 7, { local: { x: 60, y: 0, z: 395 } });
+    r.attend(W, 7, { maxDistance: NEAR_M, spoken: true });
+    run(5);
+    r.saw(W, 7, { local: { x: 120, y: 0, z: 450 } });
+    run(60);
+    expect(r.whereIs(W)).toBe("with Stan");
+    expect(away()).toBeGreaterThan(50);
+  });
+
+  it("stays put for a question from across the city, comes when asked to, and hurries back after", () => {
+    const { r, away, run } = setup();
+    r.saw(W, 7, { local: { x: -1700, y: 0, z: 220 } });
+    expect(r.attend(W, 7, { maxDistance: NEAR_M, spoken: true })).toBe(false);
+    run(30);
+    expect(r.whereIs(W)).toBe("at Arrival");
+    r.goToPerson(7, W);
+    run(60);
+    expect(r.whereIs(W)).toBe("with Stan");
+    expect(away()).toBeGreaterThan(1700);
+    r.left(W, 7);
+    run(300);
+    expect(r.whereIs(W)).toBe("at Arrival");
+    expect(away()).toBeLessThan(1);
   });
 });

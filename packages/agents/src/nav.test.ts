@@ -12,12 +12,13 @@ const places = placesOf(world);
 describe("agents finding their way in Davos", () => {
   it("knows the pavilions and landmarks by short names", () => {
     expect(findPlace(places, "icon")?.label).toMatch(/ICON/);
-    expect(findPlace(places, "agent")?.label).toMatch(/AGENT/);
+    expect(findPlace(places, "house of germany")?.id).toBe("hub-agent");
+    expect(findPlace(places, "agent")?.label).toMatch(/House of Germany/); // its earlier name still works
     expect(findPlace(places, "techlodge")?.label).toMatch(/Techlodge/);
     expect(findPlace(places, "kongress")?.label).toBe("Congress Centre");
   });
 
-  it("walks the streets between the AGENT and the Techlodge, not through the houses", () => {
+  it("walks the streets between the House of Germany and the Techlodge, not through the houses", () => {
     const a = findPlace(places, "agent")!, b = findPlace(places, "techlodge")!;
     const route = graph.route([a.x, a.z], [b.x, b.z]);
     const straight = Math.hypot(b.x - a.x, b.z - a.z);

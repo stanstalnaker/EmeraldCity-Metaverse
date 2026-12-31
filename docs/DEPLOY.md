@@ -242,10 +242,9 @@ Generate the secret with `openssl rand -hex 32`. zeke-host exits (and Zeke stays
 `ZEKE_API_URL` or `ZEKE_SYSTEM_TOKEN` is missing. Check: in the 3D city, "Ask Zeke" answers.
 
 **Zeke walking the worlds.** zeke-host joins `ZEKE_ROOMS` (default
-`map,world:emerald-city,world:davos,world:bermuda`) and in each world room walks his rounds
-(`apps/zeke-host/src/rounds.ts`: Arrival, Emerald Plaza, City Hall, the Nightclub; in Davos the
-Hub Culture pavilions along the real streets), greets people as they arrive, and walks over to
-anyone who says "Zeke" in chat or asks him from the Ask Zeke box. `ZEKE_WALK=0` keeps him still, and `ZEKE_LEADS=0` keeps him from speaking to other agents first.
+`map,world:emerald-city,world:davos,world:bermuda`) and in each world room waits
+where people arrive (`apps/zeke-host/src/rounds.ts`). He greets them, goes to whoever asks him to come,
+and returns to his post afterwards. `ZEKE_STROLL=1` has him walk rounds between visitors instead. `ZEKE_WALK=0` keeps him still, and `ZEKE_LEADS=0` keeps him from speaking to other agents first.
 The 3D client shows the real Zeke in place of its stand-in when his HubID (`VITE_ZEKE_HUBID`,
 default 39) is in the room. Run **one** zeke-host only: two would show two Zekes.
 
@@ -283,6 +282,9 @@ LEDGER=hubid                    # the default with AGENTS_SOURCE=hubid: real Ven
 # LEDGER=hubid refuses to start without OWNER_VERIFY=hubid: people buy from agents through this API
 # LEDGER=sandbox                # play Ven instead; then AGENT_OPENING_VEN=20 is each agent's start
 VEN_PER_1K_TOKENS=0.05  DECIDE_EVERY_SEC=10
+AGENT_STATE_FILE=/data/agent-state.json   # agents' tasks, talks, plans and conference keys: private, on storage that outlives a deploy
+# HELLO_WORLD_AGENTS=80816                # agents to register at hello-world.ai (HubIDs, comma separated); none by default
+# HELLO_WORLD_CONTACT=…                   # required with it: the address the conference may write to
 AGENT_API_PORT=8790  OWNER_VERIFY=hubid  HUBID_PUBLIC_KEY=…  NODE_ENV=production
 AGENT_API_ORIGINS=https://vr.hubculture.city,https://city.beta.hubculture.city   # the 3D city (quotes, buying)
 pnpm --filter @emerald-city/agent-host start

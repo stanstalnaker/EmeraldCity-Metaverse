@@ -8,7 +8,7 @@
 import { isAgent, type Actor, type AgentReplyBody } from "@emerald-city/core";
 import { findByName, type CityAgent } from "@emerald-city/agents";
 import type { AgentDealing, SeenAgent, ZekeClient } from "@emerald-city/zeke-client";
-import type { ZekeRounds } from "./rounds";
+import { NEAR_M, type ZekeRounds } from "./rounds";
 
 export interface ZekeAgentsOptions {
   agent: Pick<CityAgent, "ask" | "membersOf" | "identity">;
@@ -179,7 +179,7 @@ export class ZekeAgents {
       const fresh = free.find(({ who }) => !this.known.get(who.hubId)!.welcomed && t - this.seenAt.get(who.hubId)! >= SETTLE_MS);
       if (fresh) {
         this.known.get(fresh.who.hubId)!.welcomed = true;
-        this.o.rounds?.attend(fresh.room, fresh.who.hubId, { maxDistance: Infinity });
+        this.o.rounds?.attend(fresh.room, fresh.who.hubId, { maxDistance: NEAR_M });
         this.tell(fresh, "welcome", welcome(fresh.who.displayName));
         return;
       }

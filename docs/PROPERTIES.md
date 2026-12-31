@@ -60,7 +60,7 @@ concepts they like in Ven, and the purchase lands on their property, with no des
 
 **Sources, in order:**
 1. **Our own designs:** the Emerald City villas, the deluxe pavilions, the boulevard storefronts,
-   the ICON and the AGENT (with the ICON family: Hub Host, Hub Pods, Hub Bio), and the Techlodge.
+   the ICON and the House of Germany (with the ICON family: Hub Host, Hub Pods, Hub Bio), and the Techlodge.
 2. **Zeke's custom designs**, with the owner's consent, become new store items (the designer
    earns a share each time one is bought).
 3. **Open-licensed building kits.** Only CC0 or CC-BY (never non-commercial or no-derivatives).

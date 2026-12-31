@@ -28,6 +28,8 @@ import { People } from "./people";
 import { setupHelloHall } from "./hello";
 import { groundAt } from "./hello/shape";
 import { chooseQuality, chosenQuality, keepSharp, rememberAutoLight, runBenchmark, savedQuality, startPerfOverlay, skipSpecks } from "./perf";
+import { setupNear } from "./near";
+import { hush, speak } from "./speak";
 import { chatLine, chatOffline, onSend, openChat, setupChat } from "./chat";
 import { setupPhone } from "./phone";
 import { setupTouchLook } from "./look";
@@ -35,6 +37,9 @@ import { buildSquareScreen, LiveScreens } from "./live-screens";
 import { setupAgentBoard } from "./agent-board";
 import { dressArrival, type ArrivalGarden } from "./arrival-garden";
 import { ScreenFeeds } from "./screen-feeds";
+import { openLive } from "./live-panel";
+import { labelOf, openContent } from "./rooms";
+import { nearestScreen, openerOf, opens, panelOpen } from "./screen-panel";
 import { Screens } from "./screens";
 import { setupInteractions } from "./interactions";
 import { MAP_STOPS, setupHud } from "./hud";
@@ -98,7 +103,7 @@ async function main() {
   const spawn = spawnFor(world, params.get("pavilion_id"));
   const camera = new UniversalCamera("eye", new Vector3(spawn.position.x, spawn.position.y + 1.7, spawn.position.z), scene);
   camera.rotation.y = spawn.rotationY;
-  camera.minZ = 0.2;
+  camera.minZ = 0.2; // near.ts widens it in the open
   camera.maxZ = world.terrain ? 24000 : 9000;
   camera.angularSensibility = 2200;
   camera.inertia = 0.5; // mouse look settles quickly; movement easing lives in movement.ts
@@ -159,7 +164,7 @@ async function main() {
   if (world.villas?.length) look.adopt(buildVillas(scene, world.villas));
   let mapTown: OsmTown | null = null;
   // The Hello World conference hall, among its palms.
-  const halls = legacyLook ? [] : (world.halls ?? []).map((h) => setupHelloHall(scene, camera, h, (m) => look.adopt(m), q.quality === "low" ? 85 : q.quality === "medium" ? 150 : 220));
+  if (!legacyLook) for (const h of world.halls ?? []) setupHelloHall(scene, camera, h, (m) => look.adopt(m), q.quality === "low" ? 85 : q.quality === "medium" ? 150 : 220);
   const siteUrl = (import.meta.env.VITE_SITE_URL as string | undefined) ?? "https://beta.hubculture.city";
   const agentBoard = !legacyLook && world.agentBoard ? setupAgentBoard(scene, camera, world.agentBoard, siteUrl) : null;
   if (agentBoard) look.adopt(agentBoard.meshes);
@@ -253,14 +258,27 @@ async function main() {
   const cityApi = (import.meta.env.VITE_CITY_API as string | undefined) ?? null;
   const liveScreens = legacyLook ? null : new Screens(scene, camera, cityApi);
 
+  // The conference hall's big screen. (A world with pavilions builds its square's with them.)
+  if (!legacyLook && !world.pavilions?.length)
+    for (const s of world.liveScreens ?? [])
+      if (s.position) look.adopt(buildSquareScreen(scene, s, [{ label: "Hello World" }, { label: "18 to 22 January 2027" }], (x, z) => (world.halls ?? []).reduce((y, h) => groundAt(h.position, h.rotationY, x, z) ?? y, s.position![1]), false, "HUB CULTURE · EMERALD CITY"));
+
   // The LED walls and the square's big screen, for live broadcasts (docs/SCREENS.md).
   const stages = new LiveScreens(scene, world.liveScreens ?? []);
 
   // Screens: mesh name → what it shows.
   const screens = new Map(world.screens.map((s) => [s.mesh, s.content]));
   const wireScreens = (meshes: AbstractMesh[]) => {
-    for (const mesh of meshes) if (screens.has(mesh.name)) mesh.isPickable = true;
+    for (const mesh of meshes) {
+      const c = screens.get(mesh.name);
+      if (c) opens([mesh], { label: labelOf(mesh.name, c), open: () => openContent(siteUrl, mesh.name, c, liveScreens?.shows(mesh) ?? null) });
+    }
   };
+  let feeds: ScreenFeeds | null = null;
+  for (const s of stages.list()) {
+    const mesh = stages.mesh(s.id)!, gallery = mesh.metadata?.iconGallery ? iconPhotos() : "";
+    opens([mesh], { label: s.label, open: () => openLive(stages, s, siteUrl, gallery, (id) => feeds?.state(id) ?? "off") });
+  }
 
   // Keep building around the viewer, a few milliseconds at a time.
   if (town || groundTiles || plants) {
@@ -292,8 +310,8 @@ async function main() {
       if (q.quality === "low") skipSpecks(container.meshes);
       look.adopt(container.meshes);
       interactions.adopt(container.meshes);
-      liveScreens?.adopt(container.meshes, screens); // after look.adopt, so the realism pass leaves screen materials alone
-      wireScreens(container.meshes);
+      // after look.adopt, so the realism pass leaves screen materials alone
+      wireScreens([...container.meshes, ...(liveScreens?.adopt(container.meshes, screens) ?? [])]);
       if (model.id === "terrain") terrainMeshes.push(...container.meshes);
       if (model.id === "arrival" && !legacyLook) {
         garden = dressArrival(scene, container.meshes, new Map(world.teleports.filter((t) => t.group === "kiosk").map((t) => [t.id, t])), q.quality);
@@ -321,6 +339,8 @@ async function main() {
       $("loading").style.display = text ? "" : "none";
     },
   }, 1.3, glbFormat, glbBase);
+
+  if (q.quality !== "low") setupNear(scene, camera); // phones keep their processor for drawing
 
   // Load what's around the spawn before showing the first frame (avoids falling through terrain).
   await streamer.preload(camera.position);
@@ -362,12 +382,13 @@ async function main() {
     hintAt = now;
     const who = avatarAt(pick?.pickedMesh?.metadata, e);
     const a = typeof who === "number" ? people?.actor(who) : null;
-    if (who === null || (who !== "zeke" && !a)) {
+    const thing = who === null ? openerOf(pick?.pickedMesh) : null;
+    if (!thing && (who === null || (who !== "zeke" && !a))) {
       canvas.style.cursor = "";
       return hint.classList.remove("open");
     }
     canvas.style.cursor = "pointer";
-    hint.innerHTML = who === "zeke"
+    hint.innerHTML = thing ? `<b>${esc(thing.label)}</b> <small class="muted">click to open</small>` : who === "zeke"
       ? `<b>Zeke</b> <i class="ai">AI</i> <small class="muted">click to ask</small>`
       : `<b>${esc(a!.displayName)}</b> ${a!.kind === "agent" ? `<i class="ai">AI</i>` : ""} <small class="muted">click to message</small>`;
     hint.style.left = `${e.clientX + 14}px`;
@@ -403,20 +424,29 @@ async function main() {
       if (_evt.pointerType === "touch") onRelease(_evt, () => walkHere?.(_evt));
     };
     if (!pick?.hit || !pick.pickedMesh) return walk(); // floors aren't click targets, but can be walked to
-    const stage = pick.pickedMesh.metadata?.liveScreen as string | undefined, playing = stage ? stages.playing(stage) : null;
-    if (playing) return showLive(stages.list().find((s) => s.id === stage)!.label, playing);
-    if (pick.pickedMesh.metadata?.iconGallery) return showIconGallery();
-    if (stage) return showLive(stages.list().find((s) => s.id === stage)!.label, null);
+    // Any screen, anywhere: on release, so that dragging across one to look around doesn't open it.
+    const thing = openerOf(pick.pickedMesh);
+    if (thing) return onRelease(_evt, () => thing.open());
     const portalTo = pick.pickedMesh.metadata?.portal as string | undefined;
     const portal = landscape?.portals.find((p) => p.to === portalTo);
     if (portal) return travel(portal);
-    if (halls.some((h) => h.click(pick.pickedMesh!)) || agentBoard?.click(pick.pickedMesh)) return;
     if (interactions.click(pick.pickedMesh, pick.pickedPoint)) return;
-    const name = (pick.pickedMesh.metadata?.screenOf as string | undefined) ?? pick.pickedMesh.name;
-    const content = screens.get(name);
-    if (content) return showScreen(name, content);
     walk();
   };
+  // Standing in front of a screen: a button for it, since on a phone nothing else says it can be opened.
+  const tap = document.createElement("button");
+  tap.id = "screen-tap";
+  tap.className = "glass hair";
+  let facing: ReturnType<typeof nearestScreen> = null;
+  tap.onclick = () => facing?.open();
+  if (!params.has("shot")) document.body.append(tap);
+  setInterval(() => {
+    const next = panelOpen() || document.hidden ? null : nearestScreen(camera);
+    if (next === facing) return;
+    facing = next;
+    if (next) tap.innerHTML = `<b>${esc(next.label)}</b><span>Open</span>`;
+    tap.classList.toggle("open", !!next);
+  }, 400);
   scene.onBeforeRenderObservable.add(() => {
     interactions.tick();
     garden?.follow(camera.position.x, camera.position.z);
@@ -565,11 +595,15 @@ async function main() {
   // On the live site (vr.hubculture.city) they come from hubculture.city/city/api instead (VITE_MEMBER_API).
   const gateUrl = (import.meta.env.VITE_GATE_URL as string | undefined) ?? null;
   const memberApi = (import.meta.env.VITE_MEMBER_API as string | undefined) ?? null;
-  if (stages.list().length) new ScreenFeeds(stages, `${siteUrl}/city/api`); // what's on the live screens
+  if (stages.list().length) feeds = new ScreenFeeds(stages, `${siteUrl}/city/api`); // what's on the live screens
   services = setupServices({
     api: MemberApi.from(memberApi, gateUrl),
     world: worldSlug,
-    message: (hubId) => direct?.open(hubId),
+    message: (hubId, mine) => {
+      const owner = people?.me?.hubId;
+      if (mine && owner) direct?.open(hubId, false, { kind: "agent", hubId, displayName: mine, avatarUrl: null, ownerHubId: owner, variant: "ai__ai", scopes: [] });
+      else direct?.open(hubId);
+    },
     here: () => people?.here() ?? [],
     goTo: (hubId) => {
       const spot = people?.spotNear(hubId);
@@ -823,8 +857,12 @@ let people: People | null = null;
 let direct: Direct | null = null;
 let services: ReturnType<typeof setupServices> | null = null;
 
+const leaveNote = (agentId: number, text: string) =>
+  MemberApi.from(import.meta.env.VITE_MEMBER_API as string | undefined, import.meta.env.VITE_GATE_URL as string | undefined).tellAgent(agentId, text);
+
 async function askZeke(text: string) {
   chatLine(`You: ${text}`, "chat", "zeke");
+  hush();
   const wait = chatLine("Zeke is thinking…", "system", "zeke");
   const slow = setTimeout(() => (wait.textContent = "Zeke is on his way…"), 7000);
   const answer = await people!.askZeke(text).finally(() => {
@@ -832,6 +870,7 @@ async function askZeke(text: string) {
     wait.remove();
   });
   chatLine(`Zeke: ${answer}`, "zeke");
+  speak("Zeke", answer);
 }
 
 async function startPeople(scene: Scene, camera: UniversalCamera, w: WorldManifest, slug: string, again = false): Promise<People | null> {
@@ -852,7 +891,7 @@ async function startPeople(scene: Scene, camera: UniversalCamera, w: WorldManife
   // Buying from agents: quotes come from agent-host (VITE_AGENT_API) with the member's own token.
   const agentApi = (import.meta.env.VITE_AGENT_API as string | undefined) ?? null;
   const shop = new AgentShop(agentApi, token, MemberApi.from(import.meta.env.VITE_MEMBER_API as string | undefined, import.meta.env.VITE_GATE_URL as string | undefined));
-  direct = setupDirect({ people: () => people, sendVen: (id, name) => services?.sendVenTo(id, name), log, shop });
+  direct = setupDirect({ people: () => people, leave: (id, text) => leaveNote(id, text), sendVen: (id, name, kind) => services?.sendVenTo(id, name, kind), log, shop });
   people = new People({
     scene, camera, worldSlug: slug, url, token, hostPosition: host, log,
     onVoiceOff: () => setButton("voice-btn", "Voice", false),
@@ -880,71 +919,15 @@ function esc(t: string) {
   return t.replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]!);
 }
 
-/** YouTube links become embeds, as on the live site (VideoPlayer.js getMeshData). */
-function embedUrl(url: string): string {
-  const m = url.match(/(?:youtube\.com\/(?:watch\?v=|embed\/)|youtu\.be\/)([\w-]{6,})/);
-  return m ? `https://www.youtube.com/embed/${m[1]}?rel=0&autoplay=1&modestbranding=1` : url;
-}
-
-/** Hub Culture Radio's public Icecast stream (hubculture.com RadioShelf::globalStreamUrl). */
-const RADIO_STREAM = (import.meta.env.VITE_RADIO_STREAM as string | undefined) ?? "https://radio.hubculture.com/gmt";
-
-function showScreen(mesh: string, c: ScreenContent) {
-  const panel = $("screen");
-  const body = $("screen-body");
-  $("screen-title").textContent = c.kind === "zone" ? `${c.pavilionName} · ${c.zoneName}` : mesh.replace(/_/g, " ");
-  if (c.kind === "link" && /hubculture\.com\/radio/.test(c.url)) {
-    // hubculture.com/radio can't be framed (X-Frame-Options), so play Hub Culture Radio's stream directly.
-    body.innerHTML =
-      `<div class="empty"><p><b>Hub Culture Radio</b></p><audio controls autoplay preload="none" src="${esc(RADIO_STREAM)}"></audio>` +
-      `<p class="radio-note"></p></div>`;
-    const audio = body.querySelector("audio")!;
-    audio.onerror = () => (body.querySelector(".radio-note")!.textContent = "Hub Culture Radio is off air just now. Try again later, or open it on hubculture.com.");
-    void audio.play().catch(() => {});
-    $("screen-open").setAttribute("href", c.url);
-  } else if (c.kind === "link") {
-    const url = embedUrl(c.url);
-    if (/\.(jpe?g|png|gif|webp)$/i.test(url)) body.innerHTML = `<img src="${esc(url)}" alt="">`;
-    else body.innerHTML = `<iframe src="${esc(url)}" allow="autoplay; fullscreen; camera; microphone" referrerpolicy="no-referrer"></iframe>`;
-    $("screen-open").setAttribute("href", c.url);
-  } else if (c.kind === "zone") {
-    const page = `https://hubculture.city/c/${encodeURIComponent(c.pavilionName.replace(/\s+/g, "-"))}`;
-    body.innerHTML =
-      `<div class="empty"><p>This screen shows ${c.slot === "media" ? "media" : "file"} ${c.index + 1} from the zone <b>${esc(c.zoneName)}</b> of <b>${esc(c.pavilionName)}</b>.</p>` +
-      `<p>Nothing is showing here yet. The property's owners add images, video and files on the property page.</p></div>`;
-    $("screen-open").setAttribute("href", c.fallbackUrl ?? page);
-  } else {
-    body.innerHTML = `<div class="empty">${esc(c.html)}</div>`;
-    $("screen-open").removeAttribute("href");
-  }
-  panel.style.display = "flex";
-}
-
-/** A venue's screen, large and with sound. The same video goes on playing on the wall. */
-function showLive(label: string, video: HTMLVideoElement | null) {
-  $("screen-title").textContent = label;
-  $("screen-open").removeAttribute("href");
-  $("screen-body").innerHTML = video ? "" : `<div class="empty"><p>Nothing is live on this screen just now. Broadcasts from Hub Culture's Davos venues play here.</p></div>`;
-  $("screen").style.display = "flex";
-  if (!video) return;
-  video.controls = true;
-  $("screen-body").append(video);
-  video.muted = false;
-  void video.play().catch(() => {});
-}
-
 /** Photographs of the real ICON's interior (hubicon.co). They can't be WebGL textures (no CORS), but plain images show fine. */
 const ICON_PHOTOS = [2, 3, 4, 6, 7, 8, 9, 10, 11].map((n) => `https://hubicon.co/img/images/interior${n}.jpg`);
 
 /** The ICON's own pages: they open in a new tab, since the site can't be shown inside this one. */
 const ICON_PAGES = [["The ICON", ""], ["Photographs", "images"], ["The family: ICON and AGENT", "family"], ["Its parts", "components"]] as const;
 
-function showIconGallery() {
-  $("screen-title").textContent = "Inside the ICON";
-  $("screen-body").innerHTML =
-    `<div class="gallery"><nav>${ICON_PAGES.map(([label, page]) => `<a class="btn" href="https://hubicon.co/${page}" target="_blank" rel="noopener">${label} ↗</a>`).join("")}</nav>${ICON_PHOTOS.map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="The ICON, inside" loading="lazy" referrerpolicy="no-referrer"></a>`).join("")}</div>`;
-  $("screen-open").setAttribute("href", "https://hubicon.co");
-  $("screen").style.display = "flex";
+/** On the ICON's own screen, when nothing is live: its photographs. */
+function iconPhotos() {
+  return `<div class="gallery"><nav>${ICON_PAGES.map(([label, page]) => `<a class="btn" href="https://hubicon.co/${page}" target="_blank" rel="noopener">${label} ↗</a>`).join("")}</nav>${ICON_PHOTOS.map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener"><img src="${esc(u)}" alt="The ICON, inside" loading="lazy" referrerpolicy="no-referrer"></a>`).join("")}</div>`;
 }
 
 main().catch((err) => {

@@ -69,7 +69,7 @@ export class People {
   private readonly avatars = new Map<number, Avatar>();
   private readonly room: string;
   private lastSent = { at: 0, x: NaN, y: NaN, z: NaN, h: NaN };
-  private pending = new Map<string, (text: string) => void>();
+  private pending = new Map<string, (text: string, away?: boolean) => void>();
   private audioCtx: AudioContext | null = null;
   private voice: { disconnect: () => Promise<void> } | null = null;
   private call: { room: string; disconnect: () => Promise<void> } | null = null;
@@ -265,7 +265,7 @@ export class People {
       case "error":
         if (m.id && this.pending.has(m.id)) {
           const away = m.code === "unavailable" || m.code === "unknown_service" || m.code === "unknown_target";
-          this.pending.get(m.id)!(away ? "I'm away from the city just now. Try again in a little while, or message me on Telegram (@ZekeSI_bot)." : `(${m.message || m.code})`);
+          this.pending.get(m.id)!(away ? "I'm away from the city just now. Try again in a little while, or message me on Telegram (@ZekeSI_bot)." : `(${m.message || m.code})`, away);
           this.pending.delete(m.id);
         } else if (m.code === "not_in_room") {
           // Lost our room (e.g. after a reconnect): join again rather than show a cryptic error.
@@ -294,14 +294,25 @@ export class People {
 
   /** Ask an agent (by HubID, or a named service) something; resolves with its reply. */
   ask(to: number | string, text: string, intent = "chat", waitMs = 30_000): Promise<string> {
-    if (!this.connected) return Promise.resolve(to === "zeke" ? "The city is still loading around you. Give it a few seconds and ask me again." : "You're not connected to the city right now.");
+    return this.request(to, text, intent, waitMs).then((r) => r.text);
+  }
+
+  /** Ask an agent, in this world or another. `away`: it isn't in the city, so it didn't get this. */
+  askAgent(to: number, name: string, text: string, waitMs = 55_000): Promise<{ text: string; away?: boolean }> {
+    return this.request(to, text, "chat", waitMs, name).then((r) => (r.away ? { text: `${name} isn't in the city just now.`, away: true } : r));
+  }
+
+  private request(to: number | string, text: string, intent: string, waitMs: number, called?: string): Promise<{ text: string; away?: boolean }> {
+    const plain = (t: string) => Promise.resolve({ text: t });
+    if (!this.connected) return plain(to === "zeke" ? "The city is still loading around you. Give it a few seconds and ask me again." : "You're not connected to the city right now.");
     const id = `z${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-    const name = to === "zeke" ? "Zeke" : this.avatars.get(Number(to))?.actor.displayName ?? "The agent";
+    const name = to === "zeke" ? "Zeke" : called ?? this.avatars.get(Number(to))?.actor.displayName ?? "The agent";
     return new Promise((resolve) => {
-      this.pending.set(id, resolve);
+      const done = (answer: string, away?: boolean) => resolve({ text: answer, away });
+      this.pending.set(id, done);
       this.send({ t: "request", to, id, body: { text, intent, room: this.room } });
       setTimeout(() => {
-        if (this.pending.delete(id)) resolve(to === "zeke" ? "I'm still on my way. Give me a few seconds and ask me again." : `${name} didn't answer in time.`);
+        if (this.pending.delete(id)) done(to === "zeke" ? "I'm still on my way. Give me a few seconds and ask me again." : `${name} didn't answer in time.`);
       }, waitMs);
     });
   }

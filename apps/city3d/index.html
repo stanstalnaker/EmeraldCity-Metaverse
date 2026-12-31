@@ -82,6 +82,7 @@
       #chat-tabs button[data-channel=zeke].on { background: linear-gradient(135deg, var(--zeke), var(--zeke-blue)); color: #fff; }
       .unread::after { content: ""; position: absolute; top: 5px; right: 8px; width: 8px; height: 8px; border-radius: 50%; background: #ff4fa3; }
       #chat-close { display: none !important; }
+      #chat-speak { padding: 0 9px; } #chat-speak[hidden], #dm [data-speak][hidden] { display: none; }
       #chat-form { display: flex; gap: 6px; padding: 6px; border-radius: 13px; }
       #chat-form.ask { animation: ask 1.4s ease-out; }
       @keyframes ask { 0%, 40% { box-shadow: 0 0 0 3px #1fc7db; } 100% { box-shadow: 0 0 0 3px #1fc7db00; } }
@@ -143,7 +144,19 @@
       #screen-body .hello a { color: var(--cyan); }
       #screen-body .hello > * { max-width: 68ch; margin: 0 auto 14px; } #screen-body .hello article p { margin: 2px 0 0; white-space: pre-line; overflow-wrap: anywhere; }
       #screen-body .empty { max-width: 520px; padding: 24px; line-height: 1.6; color: var(--muted); }
-      #screen-body .empty b { color: var(--ink); }
+      #screen-body .empty b { color: var(--ink); } #screen-body .empty a:not(.btn) { color: var(--cyan); }
+      #screen-body .offair { align-self: stretch; width: 100%; overflow-y: auto; display: flex; flex-direction: column; align-items: center; justify-content: safe center; }
+      #screen-body .sound { position: absolute; }
+      #screen-body .boards > * { max-width: 620px; }
+      #screen-body .boards nav { display: flex; flex-wrap: wrap; gap: 8px; }
+      #screen-body .boards h3 { margin: 18px 0 8px; font: 700 15px Montserrat, sans-serif; }
+      #screen-body .boards details { border-top: 1px solid var(--line); padding: 10px 0; }
+      #screen-body .boards summary { cursor: pointer; min-height: 28px; }
+      #screen-body .boards .posts { padding: 8px 0 0 14px; }
+      #screen-tap { position: fixed; z-index: 7; left: 50%; bottom: 96px; transform: translateX(-50%); display: none; align-items: center; gap: 12px; max-width: min(420px, 70vw); height: 44px; padding: 0 6px 0 16px; border-radius: 22px; font-size: 13.5px; }
+      #screen-tap.open { display: flex; }
+      #screen-tap b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      #screen-tap span { background: linear-gradient(90deg, #0f9e70, var(--emerald)); color: #fff; font-weight: 700; border-radius: 17px; padding: 8px 14px; }
       #screen-body .gallery { align-self: stretch; width: 100%; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 8px; padding: 8px; }
       #screen-body .gallery nav { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
       #screen-body .gallery nav a { text-decoration: none; }
@@ -293,6 +306,7 @@
       .phone #dock, .phone #tools, .phone #help, .phone #compass, .phone #brand .word { display: none; }
       .phone #brand { padding: 5px 14px 5px 7px; gap: 8px; } .phone #title { margin: 0; max-width: 46vw; color: var(--ink); font-weight: 600; font-size: 13px; }
       .phone #me { min-height: 40px; }
+      .phone #screen-tap { bottom: auto; top: calc(64px + env(safe-area-inset-top)); max-width: 88vw; }
       .phone #tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 16; display: flex; height: var(--bar); padding: 0 max(6px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(6px, env(safe-area-inset-left)); background: var(--glass-strong); backdrop-filter: blur(16px); border-top: 1px solid rgba(147,164,200,.22); }
       .phone.typing #tabbar { display: none; }
       #tabbar button { position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; border: 0; background: transparent; color: var(--muted); font: 600 11px/1.2 Inter, sans-serif; -webkit-tap-highlight-color: transparent; }
@@ -414,7 +428,7 @@
     <div id="arrival"><div><div class="kicker">Hub Culture presents</div><h1>Emerald <span>City</span></h1><p>A virtual city for our global community</p><small>Press any key or click to enter</small></div></div>
     <div class="glass hair" id="place-card" role="status" aria-live="polite"></div>
     <div id="chat" data-channel="everyone"><div id="chat-log" aria-live="polite"></div>
-      <div id="chat-tabs" class="glass" role="tablist"><button type="button" role="tab" class="on" data-channel="everyone">Everyone</button><button type="button" role="tab" data-channel="zeke">Zeke</button><button type="button" id="chat-close" aria-label="Close chat">✕</button></div>
+      <div id="chat-tabs" class="glass" role="tablist"><button type="button" role="tab" class="on" data-channel="everyone">Everyone</button><button type="button" role="tab" data-channel="zeke">Zeke</button><button type="button" id="chat-speak"></button><button type="button" id="chat-close" aria-label="Close chat">✕</button></div>
       <form id="chat-form" onsubmit="return false" class="glass"><input id="chat-input" maxlength="2000" autocomplete="off" placeholder="Say something to everyone…" aria-label="Message" enterkeyhint="send" /><button class="btn primary icon" title="Send" aria-label="Send"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12l16-8-6 16-2-6-8-2z" /></svg></button></form></div>
     <div class="glass" id="help">
       <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> move</span><span><kbd>Shift</kbd> run</span><span><kbd>Space</kbd> jump</span><span><kbd>F</kbd> fly</span><span>drag to look</span><span>click someone to message them</span><span><kbd>M</kbd> map</span><span><kbd>T</kbd> time of day</span><span>walk through a portal to travel</span>

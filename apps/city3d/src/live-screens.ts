@@ -22,7 +22,7 @@ export function cover(picture: number, screen: number): { u: [number, number]; v
 }
 
 /** What a screen shows between broadcasts. */
-export function drawBoard(g: CanvasRenderingContext2D, title: string, lines: string[]) {
+export function drawBoard(g: CanvasRenderingContext2D, title: string, lines: string[], heading = "HUB CULTURE · DAVOS 2027") {
   const font = "Montserrat, Helvetica, Arial, sans-serif", back = g.createLinearGradient(0, 0, 1280, 720);
   back.addColorStop(0, "#04211c");
   back.addColorStop(1, "#0a3d6b");
@@ -32,7 +32,7 @@ export function drawBoard(g: CanvasRenderingContext2D, title: string, lines: str
   g.fillRect(90, 128, 120, 10);
   g.textAlign = "left";
   g.font = `700 44px ${font}`;
-  g.fillText("HUB CULTURE · DAVOS 2027", 90, 100);
+  g.fillText(heading, 90, 100);
   g.fillStyle = "#ffffff";
   g.font = `800 92px ${font}`;
   g.fillText(title, 90, 262, 1100);
@@ -44,9 +44,9 @@ export function drawBoard(g: CanvasRenderingContext2D, title: string, lines: str
   g.fillText("Live broadcasts play here", 90, 650);
 }
 
-export function boardMaterial(scene: Scene, name: string, title: string, lines: string[]): StandardMaterial {
+export function boardMaterial(scene: Scene, name: string, title: string, lines: string[], heading?: string): StandardMaterial {
   const t = new DynamicTexture(`${name}-board`, { width: 1280, height: 720 }, scene, true);
-  drawBoard(t.getContext() as CanvasRenderingContext2D, title, lines);
+  drawBoard(t.getContext() as CanvasRenderingContext2D, title, lines, heading);
   t.update();
   t.anisotropicFilteringLevel = 8;
   const m = new StandardMaterial(name, scene);
@@ -57,7 +57,7 @@ export function boardMaterial(scene: Scene, name: string, title: string, lines: 
 }
 
 /** The big screen in the square: on two posts over a timber plinth, facing its local +z. */
-export function buildSquareScreen(scene: Scene, s: LiveScreen, venues: Pavilion[], ground: (x: number, z: number) => number, winter: boolean): Mesh[] {
+export function buildSquareScreen(scene: Scene, s: LiveScreen, venues: Pick<Pavilion, "label">[], ground: (x: number, z: number) => number, winter: boolean, heading?: string): Mesh[] {
   const [x, , z] = s.position!, c = Math.cos(s.rotationY ?? 0), n = Math.sin(s.rotationY ?? 0);
   const under = (lx: number, lz: number) => ground(x + lx * c + lz * n, z - lx * n + lz * c);
   const feet = [-3, 0, 3].map((lx) => under(lx, 0)), root = new TransformNode(s.id, scene);
@@ -89,7 +89,7 @@ export function buildSquareScreen(scene: Scene, s: LiveScreen, venues: Pavilion[
   face.position.set(0, SQUARE.foot + SQUARE.h / 2, 0.19);
   face.rotation.y = Math.PI;
   face.parent = root;
-  face.material = boardMaterial(scene, `${s.id}-screen`, s.label.split(" · ")[0]!, venues.map((v) => v.label));
+  face.material = boardMaterial(scene, `${s.id}-screen`, s.label.split(" · ")[0]!, venues.map((v) => v.label), heading);
   out.push(face);
   return out;
 }
@@ -107,6 +107,7 @@ interface Stage {
 
 export class LiveScreens {
   private readonly stages = new Map<string, Stage>();
+  private opened: string | null = null;
   /** Somebody came near a screen, or left it: start or stop fetching its broadcast. */
   onWanted: (id: string, wanted: boolean) => void = () => {};
 
@@ -126,6 +127,16 @@ export class LiveScreens {
 
   list(): LiveScreen[] {
     return [...this.stages.values()].map((s) => s.info);
+  }
+
+  /** The one open in the panel counts as near, wherever you stand. */
+  open(id: string | null) {
+    this.opened = id;
+    this.look();
+  }
+
+  mesh(id: string): AbstractMesh | undefined {
+    return this.stages.get(id)?.mesh;
   }
 
   wanted(id: string): boolean {
@@ -182,7 +193,7 @@ export class LiveScreens {
     const watched = new Set<HTMLVideoElement>(), all = new Set<HTMLVideoElement>();
     for (const [id, s] of this.stages) {
       const middle = s.mesh.getBoundingInfo().boundingBox.centerWorld;
-      const wanted = Vector3.Distance(eye, middle) < (s.info.pavilion ? SEEN.venue : SEEN.square);
+      const wanted = id === this.opened || Vector3.Distance(eye, middle) < (s.info.pavilion ? SEEN.venue : SEEN.square);
       if (wanted !== s.wanted) {
         s.wanted = wanted;
         this.onWanted(id, wanted);

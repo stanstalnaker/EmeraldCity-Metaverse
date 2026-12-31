@@ -13,11 +13,15 @@ export interface Watching {
 }
 export type Watch = (pass: string, w: Watching) => { leave(): void };
 
+/** What it knows about a screen: nothing on, a broadcast on its way, or no answer from the site. */
+export type FeedState = "asking" | "off" | "joining" | "unreachable";
+
 const ASK_MS = 20_000, LINGER_MS = 10_000, EMPTY_MS = 30_000;
 
 interface Feed {
   near: boolean;
   asking: boolean;
+  state: FeedState;
   next?: ReturnType<typeof setTimeout>;
   away?: ReturnType<typeof setTimeout>;
   empty?: ReturnType<typeof setTimeout>;
@@ -36,9 +40,13 @@ export class ScreenFeeds {
     screens.onWanted = (id, near) => this.wanted(id, near);
   }
 
+  state(id: string): FeedState {
+    return this.feeds.get(id)?.state ?? "asking";
+  }
+
   private wanted(id: string, near: boolean) {
     let f = this.feeds.get(id);
-    if (!f) this.feeds.set(id, (f = { near, asking: false }));
+    if (!f) this.feeds.set(id, (f = { near, asking: false, state: "asking" }));
     f.near = near;
     clearTimeout(f.away);
     // Walking past the edge and back shouldn't drop the broadcast.
@@ -57,8 +65,9 @@ export class ScreenFeeds {
         const watch = await this.kit();
         if (f.near) this.start(id, f, watch, on.pass);
       }
+      if (!f.leave) f.state = r.ok ? "off" : "unreachable";
     } catch {
-      /* no answer: ask again later */
+      f.state = "unreachable"; // ask again later
     }
     f.asking = false;
     if (f.near && !f.leave) f.next = setTimeout(() => void this.ask(id, f), ASK_MS);
@@ -66,11 +75,13 @@ export class ScreenFeeds {
 
   private start(id: string, f: Feed, watch: Watch, pass: string) {
     let over = false;
+    f.state = "joining";
     const end = () => {
       if (over) return;
       over = true;
       clearTimeout(f.empty);
       f.leave = undefined;
+      f.state = "off";
       this.screens.show(id, null);
       if (f.near) f.next = setTimeout(() => void this.ask(id, f), ASK_MS);
     };

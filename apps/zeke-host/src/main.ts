@@ -4,8 +4,9 @@
  *
  *   ZEKE_HUBID_TOKEN=...  ZEKE_API_URL=...  ZEKE_SYSTEM_TOKEN=...  ZEKE_ROOMS=map,property:209
  *
- * In every world room he hosts (world:<slug>), Zeke walks his rounds (rounds.ts), greets people
- * arriving and walks over to anyone who speaks to him. ZEKE_WALK=0 keeps him still. He also speaks with
+ * In every world room he hosts (world:<slug>), Zeke stands at the arrival point (rounds.ts), greets
+ * people arriving, answers anyone from there and comes over when asked. ZEKE_STROLL=1 has him walk rounds
+ * of the world instead; ZEKE_WALK=0 keeps him still. He also speaks with
  * the other agents (agents.ts). ZEKE_LEADS=0 keeps him from starting those conversations.
  */
 import { CityAgent } from "@emerald-city/agents";
@@ -39,7 +40,7 @@ const worlds = rooms
   .filter((r) => r.startsWith("world:"))
   .map((r) => loadWorld(r.slice(6)))
   .filter((w): w is WorldInfo => !!w);
-const rounds = process.env.ZEKE_WALK === "0" ? undefined : new ZekeRounds({ agent, worlds, selfHubId: () => agent.identity?.hubId });
+const rounds = process.env.ZEKE_WALK === "0" ? undefined : new ZekeRounds({ agent, worlds, stroll: process.env.ZEKE_STROLL === "1", selfHubId: () => agent.identity?.hubId });
 if (rounds) {
   let last = Date.now();
   setInterval(() => {
