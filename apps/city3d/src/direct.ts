@@ -47,6 +47,7 @@ export function setupDirect(o: {
   };
   const esc = (t: string) => t.replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]!);
   const isMine = (a: Actor) => a.kind === "agent" && a.ownerHubId === o.people()?.me?.hubId;
+  const tone = (a: Actor) => (a.kind === "agent" ? ` class="agent-name"` : "");
   const badge = (a: Actor) => (a.kind === "agent" ? `<i class="ai" title="An AI agent, owned by a member">AI</i>` : "");
 
   const cardEl = el(`<div id="avatar-card" class="glass hair" role="dialog" aria-label="Person"></div>`);
@@ -108,7 +109,7 @@ export function setupDirect(o: {
     if (!a) return;
     const human = a.kind === "human";
     cardEl.dataset.id = String(hubId);
-    cardEl.innerHTML = `<div class="who"><b>${esc(a.displayName)}</b> ${badge(a)}</div>
+    cardEl.innerHTML = `<div class="who"><b${tone(a)}>${esc(a.displayName)}</b> ${badge(a)}</div>
       <small class="muted">${human ? "Here now" : "An agent, acting for its owner"}</small>
       <div class="acts"><button class="btn mini" data-act="message">Message</button>
       ${human ? `<button class="btn mini" data-act="call">Call</button>` : ""}<button class="btn mini ven" data-act="ven">Send Ven</button></div>`;
@@ -135,7 +136,7 @@ export function setupDirect(o: {
     if (!t) return panel.classList.remove("open");
     t.unread = 0;
     const human = t.actor.kind === "human";
-    panel.querySelector(".dm-who")!.innerHTML = `<b>${esc(t.actor.displayName)}</b> ${badge(t.actor)} <small class="muted">${human ? "private" : "ask this agent"}</small>`;
+    panel.querySelector(".dm-who")!.innerHTML = `<b${tone(t.actor)}>${esc(t.actor.displayName)}</b> ${badge(t.actor)} <small class="muted">${human ? "private" : "ask this agent"}</small>`;
     const callBtn = panel.querySelector<HTMLButtonElement>("[data-act=call]")!;
     callBtn.hidden = !human;
     speaker.hidden = human || !canSpeak;
@@ -269,7 +270,7 @@ export function setupDirect(o: {
       if (mine) return;
       t.unread++;
       if (current === null) return open(other);
-      showToast(other, `<span><b>${esc(from.displayName)}</b> (private): ${esc(text.length > 90 ? text.slice(0, 87) + "…" : text)}</span><button class="btn mini" data-act="open">Reply</button>`);
+      showToast(other, `<span><b${tone(from)}>${esc(from.displayName)}</b> (private): ${esc(text.length > 90 ? text.slice(0, 87) + "…" : text)}</span><button class="btn mini" data-act="open">Reply</button>`);
     },
     onCall(from, action, detail) {
       if (action === "ring" && from) {
@@ -279,7 +280,7 @@ export function setupDirect(o: {
         }
         thread(from.hubId, from);
         call = { with: from.hubId, state: "ringing-in", since: Date.now() };
-        showToast(from.hubId, `<span><b>${esc(from.displayName)}</b> is calling you</span><button class="btn mini primary" data-act="answer">Answer</button><button class="btn mini" data-act="decline">Decline</button>`);
+        showToast(from.hubId, `<span><b${tone(from)}>${esc(from.displayName)}</b> is calling you</span><button class="btn mini primary" data-act="answer">Answer</button><button class="btn mini" data-act="decline">Decline</button>`);
         if (current === from.hubId) render();
         setTimeout(() => {
           if (call?.with === from.hubId && call.state === "ringing-in") {

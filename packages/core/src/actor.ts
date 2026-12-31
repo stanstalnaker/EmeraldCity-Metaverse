@@ -76,3 +76,6 @@ export const DEFAULT_AGENT_INTERACTION_POLICY: AgentInteractionPolicy = {
   allowFriendsAgents: true,
   showAgents: true,
 };
+
+/** An agent's name without the "[bot]" some accounts carry: `kind` says what it is, and each surface shows that its own way. */
+export const plainName = (name: string): string => name.replace(/\s*[[(](?:ro)?bot[\])]\s*/gi, " ").trim() || name;

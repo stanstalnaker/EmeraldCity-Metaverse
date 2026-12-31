@@ -236,6 +236,8 @@ export class AgentRuntime {
   private tokensToday = 0;
   private tokenDay = "";
   private extraTokens = 0;
+  /** What was in its wallet when it reached today's limit: Ven that comes in after that buys more thinking. */
+  private restedWith: number | null = null;
   paused: string | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
   private lastMove = 0;
@@ -504,11 +506,12 @@ export class AgentRuntime {
   private async think() {
     this.thinking = true;
     try {
-      const allowance = this.def.tokensPerDay + this.extraTokens;
       const day = new Date(this.now()).toISOString().slice(0, 10);
-      if (day !== this.tokenDay) (this.tokenDay = day), (this.tokensToday = 0), (this.extraTokens = 0);
+      if (day !== this.tokenDay) (this.tokenDay = day), (this.tokensToday = 0), (this.extraTokens = 0), (this.restedWith = null);
+      if (this.tokensToday >= this.def.tokensPerDay + this.extraTokens) await this.buyThinking();
+      const allowance = this.def.tokensPerDay + this.extraTokens;
       const minVen = (this.def.venPer1kTokens * 4000) / 1000; // room for a typical decision
-      if (this.tokensToday >= allowance) return this.pause(`Used today's thinking limit (${allowance} tokens). It starts again at midnight UTC, or raise it on ${MY_AGENTS}.`);
+      if (this.tokensToday >= allowance) return this.pause(`Used today's thinking limit (${allowance} tokens). It starts again at midnight UTC. ${this.hub ? "Send me Ven to keep me thinking today" : "Top me up"}, or raise the limit on ${MY_AGENTS}.`);
       const hub = this.hub;
       let ven: number;
       if (hub) {
@@ -589,6 +592,24 @@ export class AgentRuntime {
     } finally {
       this.thinking = false;
     }
+  }
+
+  /**
+   * Resting at today's limit: Ven sent to it since then is meant to wake it, so it buys that much more
+   * thinking today. Never more than was sent, so the owner's limit still guards what was there before.
+   */
+  private async buyThinking() {
+    const hub = this.hub, price = this.def.venPer1kTokens;
+    if (!hub || price <= 0) return;
+    const { balance } = await hub.wallet(this.def.hubId, this.restedWith === null || this.asking.length > 0);
+    const got = Math.round((balance - (this.restedWith ?? balance)) * 100) / 100;
+    if (this.restedWith === null || got < 0) return void (this.restedWith = balance);
+    if (got < price * 4) return; // not yet enough for one thought
+    const tokens = Math.min(2_000_000, Math.floor((got / price) * 1000));
+    this.extraTokens = this.tokensToday - this.def.tokensPerDay + tokens;
+    this.restedWith = null;
+    this.log("topup", `Received ${got.toFixed(2)} Ven: ${tokens} more tokens of thinking today`);
+    this.hear("Wallet", 0, `${got.toFixed(2)} Ven arrived while you were resting, and pays for more thinking today. Thank whoever says they sent it.`, false);
   }
 
   /** Save a report, memory or lead for the owner, within the hourly limit. */

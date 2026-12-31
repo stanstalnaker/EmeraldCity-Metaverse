@@ -345,6 +345,27 @@ describe("thinking in real Ven", () => {
   });
 });
 
+describe("Ven sent to an agent resting at its daily thinking limit", () => {
+  it("wakes it for as much thinking as was sent, and leaves what it already had alone", async () => {
+    const s = setup(), status = async () => (await s.rt.status()) as { tokensPerDay: number; tokensToday: number };
+    s.brain.queue.push({ actions: [], tokens: 5_000_000 });
+    await s.rt.decideNow();
+    s.spend.wallet_ = { ...s.spend.wallet_, balance: 80 }; // the thinking it still owed, paid
+    await s.rt.decideNow();
+    await s.rt.decideNow();
+    expect(s.rt.paused).toMatch(/^Used today's thinking limit.*Send me Ven/);
+    expect(s.brain.calls).toBe(1);
+    const before = await status();
+    s.spend.wallet_ = { ...s.spend.wallet_, balance: 85 };
+    s.tick(31_000);
+    await s.rt.decideNow();
+    expect(s.rt.paused).toBeNull();
+    expect(s.brain.calls).toBe(2);
+    const price = s.rt.def.venPer1kTokens;
+    expect((await status()).tokensPerDay - before.tokensToday).toBe(Math.floor((5 / price) * 1000));
+  });
+});
+
 describe("selling to people, never pushily", () => {
   it("quotes only to a person who spoke to it in the last 10 minutes", async () => {
     const s = setup();

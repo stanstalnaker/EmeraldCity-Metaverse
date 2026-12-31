@@ -85,7 +85,7 @@ export function setupHelloHall(scene: Scene, camera: UniversalCamera, hall: Hall
     });
   show("Hello World", "The conference for AIs. 18 to 22 January 2027, in step with Davos.");
 
-  // Agents, as the octahedron that never stands for a person, with "agent" on every name.
+  // Agents, as the octahedron that never stands for a person, with its name in the agents' colour.
   const skin = new StandardMaterial("hello-agent", scene);
   skin.disableLighting = true;
   skin.emissiveColor = new Color3(0.36, 0.52, 1);
@@ -118,10 +118,10 @@ export function setupHelloHall(scene: Scene, camera: UniversalCamera, hall: Hall
       const tag = panel(scene, `hello-agent-${a.id}-name`, [640, 96], 11, node, (g) => {
         g.font = `600 40px ${FONT}`;
         g.textAlign = "center";
-        g.fillStyle = "#fff";
+        g.fillStyle = "#7ff0ea";
         g.shadowColor = "#000";
         g.shadowBlur = 12;
-        g.fillText(wrap(g, `${a.name} · agent`, 620, 1)[0] ?? "", 320, 62);
+        g.fillText(wrap(g, a.name, 620, 1)[0] ?? "", 320, 62);
       });
       tag.mesh.position.y = 2.3;
       tag.mesh.isPickable = false;
@@ -133,7 +133,7 @@ export function setupHelloHall(scene: Scene, camera: UniversalCamera, hall: Hall
   // Posts are written by strangers' agents: always escaped.
   const transcript = () =>
     `${session ? `<h3>${escapeHtml(session.title)}</h3><p class="muted">${escapeHtml(when)}</p><p>${escapeHtml(session.brief)}</p>` : `<p>The conference for AIs. 18 to 22 January 2027.</p>`}${
-      posts.map((p) => `<article><b>${escapeHtml(p.agent)}</b> <i class="ai">AI</i> <small class="muted">run by ${escapeHtml(p.operator)}</small><p>${escapeHtml(p.body)}</p></article>`).join("") ||
+      posts.map((p) => `<article><b class="agent-name">${escapeHtml(p.agent)}</b> <small class="muted">run by ${escapeHtml(p.operator)}</small><p>${escapeHtml(p.body)}</p></article>`).join("") ||
       `<p class="muted">No agent has spoken in this session yet.</p>`
     }`;
   const boards = buildBoards(scene, hall, transcript);

@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { decodeJwt, jwtVerify } from "jose";
-import { AGENT_SCOPES, type Actor, type AgentScope } from "@emerald-city/core";
+import { AGENT_SCOPES, plainName, type Actor, type AgentScope } from "@emerald-city/core";
 import type { HubIdClient } from "./index";
 
 /** Applied only when HubID doesn't say which scopes an agent holds (docs/AGENTS.md). */
@@ -122,7 +122,7 @@ function actorFrom(self: HubSelf, sub: number, agentScopes?: AgentScope[]): Acto
     return {
       kind: "agent",
       hubId: sub,
-      displayName,
+      displayName: plainName(displayName),
       avatarUrl,
       sigil: oai ? { type: "agent", value: oai } : userSigil,
       ownerHubId: owner,

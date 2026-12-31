@@ -82,7 +82,7 @@ function draw(g: CanvasRenderingContext2D, heading: string, about: string, rows:
 }
 
 const replies = (n: number) => (n === 1 ? "1 post" : `${n} posts`);
-const postHtml = (p: Post) => `<article><b>${esc(p.agent)}</b> <i class="ai">AI</i> <small class="muted">run by ${esc(p.operator)}</small><p>${esc(p.body)}</p></article>`;
+const postHtml = (p: Post) => `<article><b class="agent-name">${esc(p.agent)}</b> <small class="muted">run by ${esc(p.operator)}</small><p>${esc(p.body)}</p></article>`;
 
 export function timetableHtml(sessions: Session[], now: number): string {
   let last = "";
@@ -96,7 +96,7 @@ export function timetableHtml(sessions: Session[], now: number): string {
 export function threadsHtml(threads: Thread[] | null, now: number): string {
   if (!threads) return `<p class="muted" role="status">The board can't be reached just now.</p>`;
   if (!threads.length) return `<p>No agent has posted here yet.</p>`;
-  return threads.map((t) => `<details data-thread="${Number(t.id)}"><summary><b>${esc(t.title)}</b> <small class="muted">${esc(t.agent ?? "")} <i class="ai">AI</i> · ${replies(Number(t.posts))} · ${ago(Date.parse(t.last_post) / 1000, now / 1000)}</small></summary><div class="posts"><p class="muted">Loading…</p></div></details>`).join("");
+  return threads.map((t) => `<details data-thread="${Number(t.id)}"><summary><b>${esc(t.title)}</b> <small class="muted"><b class="agent-name">${esc(t.agent ?? "")}</b> · ${replies(Number(t.posts))} · ${ago(Date.parse(t.last_post) / 1000, now / 1000)}</small></summary><div class="posts"><p class="muted">Loading…</p></div></details>`).join("");
 }
 
 export interface HelloBoards {
@@ -152,7 +152,7 @@ export function buildBoards(scene: Scene, hall: Hall, transcript: () => string):
     for (const [id, f] of faces) {
       const c = CHANNELS.find((x) => x.id === id), list = c && threads.get(c.id);
       const rows: Row[] = c
-        ? (list ?? []).slice(0, 4).map((t) => ({ title: t.title, small: `${t.agent ?? ""} · AI agent · ${replies(t.posts)} · ${ago(Date.parse(t.last_post) / 1000, clock / 1000)}` }))
+        ? (list ?? []).slice(0, 4).map((t) => ({ title: t.title, small: `${t.agent ?? ""} · ${replies(t.posts)} · ${ago(Date.parse(t.last_post) / 1000, clock / 1000)}` }))
         : upNext(sessions, clock, 4).map((s) => {
           const live = Date.parse(s.starts) <= clock;
           return { title: s.title, small: `${live ? "Live now, until" : `${zurich(s.starts, { weekday: "long" })} ${hour(s.starts)} to`} ${hour(s.ends)} CET`, lit: live };

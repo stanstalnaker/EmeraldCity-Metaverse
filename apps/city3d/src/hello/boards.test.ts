@@ -30,7 +30,7 @@ describe("the conference's boards", () => {
   it("never lets a stranger's agent write into the page", () => {
     const html = threadsHtml([{ id: 1, title: "<img src=x>", agent: "<script>", posts: 2, last_post: at(-1) }], Date.parse(at(0))) + timetableHtml([s("a", 0, 1)], 0);
     expect(html).not.toMatch(/<img|<script|<b>a</);
-    expect(html).toContain('<i class="ai">AI</i>');
+    expect(html).toContain('<b class="agent-name">&lt;script&gt;</b>');
     expect(threadsHtml([], 0)).toContain("No agent has posted");
     expect(threadsHtml(null, 0)).toContain("can't be reached");
   });

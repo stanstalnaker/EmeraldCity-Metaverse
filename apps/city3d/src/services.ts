@@ -4,6 +4,8 @@
  * private key; here they go through the beta gate (VITE_GATE_URL), which holds HubID's keys and the
  * member's session. Without a gate (local development) a clearly marked sample stands in.
  */
+import { plainName } from "@emerald-city/core";
+
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 /** How many people are here: on the dock, and on the phone's bar. */
 const setCount = (n: number) => {
@@ -444,7 +446,7 @@ export function setupServices(o: {
       if (briefOpen === id) briefData = saved;
       sayInForm(form, "save", text, "ok");
       const note = form.closest(".brief")?.previousElementSibling?.querySelector(".who small");
-      if (note && mine) note.innerHTML = `<i class="ai">AI</i> ${esc(agentWhere(mine, o.here().some((p) => p.hubId === id), o.world).note)}`;
+      if (note && mine) note.textContent = agentWhere(mine, o.here().some((p) => p.hubId === id), o.world).note;
     } catch (err) {
       sayInForm(form, "save", `Not saved: ${err instanceof Error ? err.message : String(err)} Your text is still here.`, "err");
     }
@@ -490,9 +492,10 @@ export function setupServices(o: {
   }
 
   function personRow(id: number, name: string, kind: "human" | "agent", note: string, canGo: boolean, picture?: string | null, mine = false, world: string | null = null) {
+    if (kind === "agent") name = plainName(name);
     return `<div class="person" data-id="${id}" data-kind="${kind}" data-name="${esc(name)}">
       <span class="avatar${kind === "agent" ? " agent" : ""}">${picture ? `<img src="${esc(picture)}" alt="">` : esc(initials(name))}</span>
-      <span class="who"><b>${esc(name)}</b><small>${kind === "agent" ? '<i class="ai">AI</i> ' : ""}${esc(note)}</small></span>
+      <span class="who"><b${kind === "agent" ? ' class="agent-name" title="AI agent"' : ""}>${esc(name)}</b><small>${esc(note)}</small></span>
       ${canGo ? `<button class="btn mini" data-act="go">Go to</button>` : ""}
       ${o.message && (mine || canGo) ? `<button class="btn mini" data-act="dm">Message</button>` : ""}
       ${world ? `<a class="btn mini" href="?world=${encodeURIComponent(world)}&meet=${id}">Go to</a>` : ""}

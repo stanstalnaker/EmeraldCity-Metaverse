@@ -389,8 +389,8 @@ async function main() {
     }
     canvas.style.cursor = "pointer";
     hint.innerHTML = thing ? `<b>${esc(thing.label)}</b> <small class="muted">click to open</small>` : who === "zeke"
-      ? `<b>Zeke</b> <i class="ai">AI</i> <small class="muted">click to ask</small>`
-      : `<b>${esc(a!.displayName)}</b> ${a!.kind === "agent" ? `<i class="ai">AI</i>` : ""} <small class="muted">click to message</small>`;
+      ? `<b class="agent-name">Zeke</b> <small class="muted">click to ask</small>`
+      : `<b${a!.kind === "agent" ? ` class="agent-name"` : ""}>${esc(a!.displayName)}</b> <small class="muted">click to message</small>`;
     hint.style.left = `${e.clientX + 14}px`;
     hint.style.top = `${e.clientY + 16}px`;
     hint.classList.add("open");
