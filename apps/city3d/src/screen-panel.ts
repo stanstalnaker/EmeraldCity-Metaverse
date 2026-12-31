@@ -11,6 +11,10 @@ export interface Opener {
   /** What it is, for the hint and the button. */
   label: string;
   open(): void;
+  /** A click at this point of the world: true if the screen used it itself (a button drawn on it). */
+  tap?(point: Vector3): boolean;
+  /** The mouse wheel turned over it: down is 1, up is -1. */
+  wheel?(by: number): void;
 }
 
 const openable = new Set<AbstractMesh>();

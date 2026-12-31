@@ -194,7 +194,8 @@ describe("Zeke at his post", () => {
     for (const slug of ["emerald-city", "davos", "bermuda"]) {
       const w = loadWorld(slug)!, p = postOf(w);
       expect(Math.hypot(p.x - w.arrival.x, p.z - w.arrival.z)).toBeLessThan(5);
-      expect(Math.abs(w.ground(p.x, p.z) - w.ground(w.arrival.x, w.arrival.z))).toBeLessThan(1.5);
+      // On the same ground: Davos rises evenly to the ICON, so he is a little up the bank there.
+      expect(Math.abs(w.ground(p.x, p.z) - w.ground(w.arrival.x, w.arrival.z))).toBeLessThan(1.75);
     }
   });
 

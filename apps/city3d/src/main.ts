@@ -21,6 +21,7 @@ import { lotAddresses, villaAddresses, type OsmTown } from "@emerald-city/world"
 import { buildTown, type Town } from "./town";
 import { buildTiles, type TileMeshes } from "./tiles";
 import { Plants, type Plant, type PlantKind } from "./plants";
+import { Addresses } from "./addresses";
 import { buildPavilions, iconInside } from "./pavilions";
 import { buildVillas, villaFront } from "./villas";
 import { buildLandscape, furnish, furnished } from "./landscape";
@@ -35,6 +36,7 @@ import { chatLine, chatOffline, onSend, openChat, setupChat } from "./chat";
 import { setupPhone } from "./phone";
 import { setupTouchLook } from "./look";
 import { buildSquareScreen, LiveScreens } from "./live-screens";
+import { buildScheduleBoard } from "./schedule-board";
 import { setupAgentBoard } from "./agent-board";
 import { dressArrival, type ArrivalGarden } from "./arrival-garden";
 import { ScreenFeeds } from "./screen-feeds";
@@ -243,8 +245,8 @@ async function main() {
       });
       // The houses along the Promenade, as places to go.
       for (const v of town.venues().sort((a, b) => a.venue.name.localeCompare(b.venue.name))) {
-        if (v.venue.year < 2027 || world.teleports.some((t) => Math.hypot(t.position.x - v.x, t.position.z - v.z) < 6 && t.label.includes(v.venue.name))) continue;
-        world.teleports.push({ id: `venue:${v.venue.name}`, label: /^Promenade/.test(v.venue.at) ? `${v.venue.name} · ${v.venue.at}` : v.venue.name, position: { x: v.x, y: ground(v.x, v.z), z: v.z }, rotationY: v.yaw, group: "kiosk", theme: "Davos 2027" });
+        if (world.teleports.some((t) => Math.hypot(t.position.x - v.x, t.position.z - v.z) < 6 && t.label.includes(v.venue.name))) continue;
+        world.teleports.push({ id: `venue:${v.venue.name}`, label: /^Promenade/.test(v.venue.at) ? `${v.venue.name} · ${v.venue.at}` : v.venue.name, position: { x: v.x, y: ground(v.x, v.z), z: v.z }, rotationY: v.yaw, group: "kiosk", theme: v.venue.year < 2027 ? "Davos 2026, not yet listed for 2027" : "Davos 2027" });
       }
     }
     readyAround(camera.position.x, camera.position.z);
@@ -253,6 +255,8 @@ async function main() {
       const ground = (x: number, z: number) => landscape.surfaceAt(x, z) ?? landscape.groundAt(x, z) ?? 0;
       const pav = buildPavilions(scene, world.pavilions, ground, winter);
       for (const s of world.liveScreens ?? []) if (s.position) pav.push(...buildSquareScreen(scene, s, world.pavilions, ground, winter));
+      const icon = world.pavilions.find((p) => p.kind === "icon");
+      if (icon) pav.push(...buildScheduleBoard(scene, camera, icon, ground, winter));
       landscape.meshes.push(...pav);
       look.adopt(pav);
     }
@@ -441,13 +445,25 @@ async function main() {
     if (!pick?.hit || !pick.pickedMesh) return walk(); // floors aren't click targets, but can be walked to
     // Any screen, anywhere: on release, so that dragging across one to look around doesn't open it.
     const thing = openerOf(pick.pickedMesh);
-    if (thing) return onRelease(_evt, () => thing.open());
+    const point = pick.pickedPoint;
+    if (thing) return onRelease(_evt, () => void ((point && thing.tap?.(point)) || thing.open()));
     const portalTo = pick.pickedMesh.metadata?.portal as string | undefined;
     const portal = landscape?.portals.find((p) => p.to === portalTo);
     if (portal) return travel(portal);
     if (interactions.click(pick.pickedMesh, pick.pickedPoint)) return;
     walk();
   };
+  // The mouse wheel over a list on a screen scrolls it.
+  let turned = 0;
+  canvas.addEventListener("wheel", (e) => {
+    const r = canvas.getBoundingClientRect(), thing = openerOf(scene.pick(e.clientX - r.left, e.clientY - r.top)?.pickedMesh);
+    if (!thing?.wheel) return void (turned = 0);
+    e.preventDefault();
+    turned += e.deltaY * (e.deltaMode ? 30 : 1);
+    if (Math.abs(turned) < 40) return; // a trackpad sends many small turns
+    thing.wheel(Math.sign(turned));
+    turned = 0;
+  }, { passive: false });
   // Standing in front of a screen: a button for it, since on a phone nothing else says it can be opened.
   const tap = document.createElement("button");
   tap.id = "screen-tap";
@@ -551,13 +567,18 @@ async function main() {
     const moved = x !== at.x || z !== at.z;
     const floor = moved ? groundY(x, z) : (hit?.pickedPoint?.y ?? groundY(x, z));
     camera.position.set(x, floor + EYE, z);
+    // Facing uphill, look up the slope: level, you would see mostly the road.
+    if (yaw !== undefined && landscape && !params.has("pitch")) {
+      const ahead = groundY(x + Math.sin(camera.rotation.y) * 8, z + Math.cos(camera.rotation.y) * 8);
+      camera.rotation.x = -Math.min(0.28, Math.max(0, Math.atan2(ahead - floor, 8)));
+    }
     mover.setPaused(false);
   };
   // Places to go in this world: arrival kiosk destinations and property entrances.
   const goTo = (pos: Vector3, yaw?: number) => void arrive(pos, yaw);
   // The spawn heights in the legacy data are camera heights: stand on the real floor from the start,
   // instead of dropping 2-5 m as the world appears.
-  if (!params.has("pos")) void arrive(new Vector3(spawn.position.x, spawn.position.y, spawn.position.z));
+  if (!params.has("pos")) void arrive(new Vector3(spawn.position.x, spawn.position.y, spawn.position.z), params.has("yaw") ? undefined : spawn.rotationY);
   // "You're at …" when you reach one of the city's places.
   const card = placeCard(
     worldSlug === "emerald-city"
@@ -721,8 +742,23 @@ async function main() {
       },
     });
   }
+  // Any building with a street address or a name, in a world with a real town.
+  const addressBook = mapTown && town ? new Addresses(mapTown.buildings) : null;
+  const toBuilding = ({ id, label }: { id: number; label: string }) => {
+    const at = town!.outside(id);
+    if (!at) return logLine("There's no way to stand outside that building yet.");
+    goTo(new Vector3(at.x, landscape?.surfaceAt(at.x, at.z) ?? landscape?.groundAt(at.x, at.z) ?? 0, at.z), at.yaw);
+    logLine(`You're outside ${label}.`);
+  };
+  const wanted = params.get("address"); // a link to an address: ?world=davos&address=Promenade 72
+  if (wanted && addressBook) {
+    const hit = addressBook.find(wanted, 1)[0];
+    if (hit) toBuilding(hit);
+    else logLine(`"${wanted.slice(0, 80)}" isn't an address this world knows.`);
+  }
   setupUi({
     worldSlug,
+    addresses: addressBook && { example: worldSlug === "davos" ? "Promenade 72" : "Church Street 29", find: (q: string) => addressBook.find(q).map((a) => ({ label: a.label, go: () => toBuilding(a) })) },
     travel: travelTo,
     gateUrl: (import.meta.env.VITE_GATE_URL as string | undefined) ?? null,
     places: [
@@ -810,7 +846,7 @@ async function main() {
     const sample = startPerfOverlay(engine, scene, kind, q, () => readyAt);
     if (params.has("bench")) runBenchmark(scene, camera, sample, { world: worldSlug, quality: q.quality, renderer: kind, assets: useGlb ? "glb" : "legacy", readyMs: Math.round(readyAt) });
   }
-  if (params.has("debug")) Object.assign(window, { __city: { scene, camera, interactions, people, streamer, mover } });
+  if (params.has("debug")) Object.assign(window, { __city: { scene, camera, interactions, people, streamer, mover, town, mapTown } });
   if (!params.has("bench")) {
     // A device that stays slow even at its softest switches itself to Light mode (unless someone chose a quality).
     const mayLighten = q.quality !== "low" && !params.has("quality") && !chosenQuality() && !!look.lighten;

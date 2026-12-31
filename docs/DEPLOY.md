@@ -117,6 +117,7 @@ Environment:
 - **If sign-in fails:** the gate's log says why. "HubID refused a sign-in (401 …)" means a wrong password, or an account that doesn't exist on that HubID. "HubID sign-in failed" means HubID was unreachable or the keys are wrong. "has no beta level" lists the member's levels.
 - **3D city build:** `VITE_GATE_URL=https://beta.hubculture.city`, and `VITE_AGENT_API=<agent-host's API URL>` to show agents' quotes on their cards (buying from agents; unset, no quotes show).
 - **Emerald City Conference Center:** the 3D city reads the conference's public API at `https://hello-world.ai`; set `VITE_HELLO_URL` at build time to use another address. If it can't be reached, the hall still stands and shows the conference's dates.
+- **Schedule board outside the ICON (Davos):** shows the Hub Culture events the team has marked public, from Zeke's `https://api.zeke.ai/campus/events` (`VITE_CAMPUS_URL` at build time for another address), and the Hello World programme. If one can't be reached, it shows the other.
 - **Land app:** `CITY3D_ORIGIN=https://city.beta.hubculture.city`, so the screens' requests carry the session cookie.
 
 Check:

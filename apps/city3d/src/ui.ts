@@ -49,6 +49,8 @@ export function setupUi(o: {
   worldSlug: string;
   travel: (slug: string, name: string) => void;
   places: { label: string; group: string; go: () => void }[];
+  /** The street addresses of this world, if it has any. */
+  addresses?: { example: string; find(query: string): { label: string; go: () => void }[] } | null;
   gateUrl: string | null;
 }) {
   // Popovers
@@ -89,8 +91,16 @@ export function setupUi(o: {
     closeAll();
     p.go();
     $("c").focus();
-  });
+  }, o.addresses ? {
+    heading: "Addresses",
+    find: (q) => o.addresses!.find(q).map((a) => ({ label: a.label, go: () => (closeAll(), a.go(), $("c").focus()) })),
+  } : undefined);
   search.oninput = () => filter(search.value);
+  if (o.addresses) search.placeholder = `A place or address, like ${o.addresses.example}`;
+  // Enter goes to the first in the list.
+  search.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && search.value.trim()) [...list.querySelectorAll<HTMLElement>("button")].find((b) => b.offsetParent)?.click();
+  });
 
   // Settings: quality is a reload (it sizes buffers and shadow maps up front).
   // The choice is remembered on this device (perf.ts); the address can still override it.

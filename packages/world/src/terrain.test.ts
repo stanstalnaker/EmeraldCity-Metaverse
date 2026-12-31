@@ -101,10 +101,10 @@ describe("Davos from OpenStreetMap", () => {
         expect(inside).toBe(false);
       }
     }
-    // Visitors arrive at the ICON.
+    // Visitors arrive across the street from the ICON, with its steps and the schedule board before them.
     const icon = kinds.icon!;
     const s = world.defaultSpawn.position;
-    expect(Math.hypot(s.x - icon.position[0], s.z - icon.position[2])).toBeLessThan(20);
+    expect(Math.hypot(s.x - icon.position[0], s.z - icon.position[2])).toBeLessThan(25);
   });
 
   it("stores footprints counter-clockwise seen from above (walls face outward)", () => {
