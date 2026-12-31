@@ -18,6 +18,19 @@ Quality is chosen automatically:
 - **Phones** (touch and a small screen) get `low`: no shadows, no SSAO, no MSAA, reduced resolution.
 - **Devices with 4 cores or less, or 4 GB memory or less**, get `medium`: 2 shadow cascades, 2x MSAA.
 - **Everything else** gets `high`.
+- **Tablets** get at most `medium`.
+
+### Memory on phones
+
+iPhones close a page that takes too much memory; after a second time Safari shows "A problem repeatedly
+occurred". What keeps us under it:
+- pictures are scaled down as they are uploaded (`limitTextures`: 768 px on phones, 1024 px on tablets);
+- the houses load as `.glb` (their `.babylon` came with a 6000 x 6000 concrete picture, 144 MB on its own);
+- the conference hall is built when a phone comes within 600 m of it;
+- `crash-guard.ts`: a visit that was cut short is noticed on the next one, which starts lighter (512 px,
+  then 256 px) for two weeks and says so in the chat.
+
+Measured on an iPhone 14 profile at the plaza (31 Dec 2026): graphics memory peaks at about 300 MB, from 700.
 
 ## Devices and what "good" looks like
 

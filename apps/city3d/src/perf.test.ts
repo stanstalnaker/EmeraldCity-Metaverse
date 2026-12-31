@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { nextPixels, stillSlow } from "./perf";
+import type { AbstractEngine } from "./babylon";
+import { limitTextures, nextPixels, stillSlow } from "./perf";
 
 describe("sharpness follows the frame rate", () => {
   const q = { pixels: 2, minPixels: 1 };
@@ -21,4 +22,15 @@ describe("Light mode when the device stays slow", () => {
     expect(stillSlow(2, 15, 1.2, 1)).toBe(0); // can still soften first
   });
   it("starts over after a smooth check", () => expect(stillSlow(2, 40, 1, 1)).toBe(0));
+});
+
+describe("picture size on phones", () => {
+  it("limits pictures as they are uploaded, and nothing else", () => {
+    const caps = { maxTextureSize: 8192 }, seen: number[] = [];
+    const engine = { getCaps: () => caps, _prepareWebGLTexture: () => void seen.push(caps.maxTextureSize) };
+    limitTextures(engine as unknown as AbstractEngine, 768);
+    engine._prepareWebGLTexture();
+    expect(seen).toEqual([768]);
+    expect(caps.maxTextureSize).toBe(8192);
+  });
 });
