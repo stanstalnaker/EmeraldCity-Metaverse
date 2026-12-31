@@ -47,6 +47,8 @@ interface Avatar {
   actor: Actor;
   root: TransformNode;
   target: Vector3;
+  /** Where they said they are. */
+  said?: { x: number; y: number; z: number };
   heading: number;
   /** False until we hear where they are (they just arrived, or their tab is in the background): not drawn yet. */
   placed: boolean;
@@ -68,6 +70,8 @@ export class People {
   private self: Actor | null = null;
   private readonly avatars = new Map<number, Avatar>();
   private readonly room: string;
+  private settledAt = 0;
+  private settling = 0;
   private lastSent = { at: 0, x: NaN, y: NaN, z: NaN, h: NaN };
   private pending = new Map<string, (text: string, away?: boolean) => void>();
   private audioCtx: AudioContext | null = null;
@@ -228,7 +232,7 @@ export class People {
       case "moved": {
         const a = this.avatars.get(m.hubId);
         if (a && m.pos.local) {
-          a.target.set(m.pos.local.x, this.footing(a.actor, m.pos.local.x, m.pos.local.y, m.pos.local.z), m.pos.local.z);
+          this.stand(a, m.pos.local);
           if (m.pos.heading !== undefined) a.heading = m.pos.heading;
           if (!a.placed) this.place(a);
           // A teleport: appear there, rather than streak across the city.
@@ -358,6 +362,7 @@ export class People {
     }
     // Smooth others towards their last reported position.
     const k = 1 - Math.pow(0.001, this.o.scene.getEngine().getDeltaTime() / 1000);
+    this.resettle(now);
     for (const a of this.avatars.values()) {
       Vector3.LerpToRef(a.root.position, a.target, k, a.root.position);
       a.root.rotation.y = Scalar.LerpAngle(a.root.rotation.y, a.heading, k);
@@ -403,7 +408,7 @@ export class People {
       this.avatars.set(actor.hubId, a);
     }
     if (pos?.local) {
-      a.target.set(pos.local.x, this.footing(actor, pos.local.x, pos.local.y, pos.local.z), pos.local.z);
+      this.stand(a, pos.local);
       if (pos.heading !== undefined) a.heading = pos.heading;
       this.place(a);
     }
@@ -429,6 +434,24 @@ export class People {
       return;
     }
     a.root.dispose(false, true);
+  }
+
+  private stand(a: Avatar, at: { x: number; y: number; z: number }) {
+    a.said = at;
+    a.target.set(at.x, this.footing(a.actor, at.x, at.y, at.z), at.z);
+  }
+
+  /**
+   * The floor may load after the agent standing on it, who would then wait on the bare ground beneath,
+   * buried to the waist: look again under the agents nearby, one at a time.
+   */
+  private resettle(now: number) {
+    if (now - this.settledAt < 200) return;
+    this.settledAt = now;
+    const eye = this.o.camera.position;
+    const near = [...this.avatars.values()].filter((a) => a.said && a.actor.kind === "agent" && Vector3.DistanceSquared(a.target, eye) < 80 * 80);
+    const a = near[this.settling++ % (near.length || 1)];
+    if (a) a.target.y = this.footing(a.actor, a.said!.x, a.said!.y, a.said!.z);
   }
 
   /**
