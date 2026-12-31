@@ -27,7 +27,7 @@ import { buildLandscape, furnish, furnished } from "./landscape";
 import { People } from "./people";
 import { setupHelloHall } from "./hello";
 import { groundAt } from "./hello/shape";
-import { chooseQuality, keepSharp, runBenchmark, startPerfOverlay, skipSpecks } from "./perf";
+import { chooseQuality, chosenQuality, keepSharp, rememberAutoLight, runBenchmark, savedQuality, startPerfOverlay, skipSpecks } from "./perf";
 import { chatLine, chatOffline, onSend, openChat, setupChat } from "./chat";
 import { setupPhone } from "./phone";
 import { setupTouchLook } from "./look";
@@ -87,7 +87,7 @@ async function main() {
   const t0 = performance.now();
   let readyAt: number | null = null;
   const { engine, kind } = await createEngine(canvas);
-  const q = chooseQuality(params.get("quality"));
+  const q = chooseQuality(params.get("quality") ?? savedQuality());
   const sharpness = keepSharp(engine, q);
   const scene = new Scene(engine);
   scene.collisionsEnabled = true;
@@ -762,7 +762,15 @@ async function main() {
     if (params.has("bench")) runBenchmark(scene, camera, sample, { world: worldSlug, quality: q.quality, renderer: kind, assets: useGlb ? "glb" : "legacy", readyMs: Math.round(readyAt) });
   }
   if (params.has("debug")) Object.assign(window, { __city: { scene, camera, interactions, people, streamer, mover } });
-  if (!params.has("bench")) sharpness.start();
+  if (!params.has("bench")) {
+    // A device that stays slow even at its softest switches itself to Light mode (unless someone chose a quality).
+    const mayLighten = q.quality !== "low" && !params.has("quality") && !chosenQuality() && !!look.lighten;
+    sharpness.start(mayLighten ? () => {
+      look.lighten!();
+      rememberAutoLight();
+      chatLine("The city was running slowly here, so Light mode is now on. You can change it in Settings.");
+    } : undefined);
+  }
   (window as unknown as { __ready: boolean }).__ready = true;
 }
 
