@@ -41,6 +41,8 @@ export { Curve3 } from "@babylonjs/core/Maths/math.path.js";
 export { Color3, Color4 } from "@babylonjs/core/Maths/math.color.js";
 export { Scalar } from "@babylonjs/core/Maths/math.scalar.js";
 export { Matrix, Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
+export { Frustum } from "@babylonjs/core/Maths/math.frustum.js";
+export { Plane } from "@babylonjs/core/Maths/math.plane.js";
 export { InstancedMesh } from "@babylonjs/core/Meshes/instancedMesh.js";
 export { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 export { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData.js";

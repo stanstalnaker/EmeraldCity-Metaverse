@@ -31,6 +31,8 @@ import {
   type Light,
   type Material,
 } from "./babylon";
+import { Frustum, Plane } from "./babylon";
+import { castersInCascade, SMALL_CASTER } from "./shadow-culling";
 import { glassAtNight, isOpenWater } from "./after-dark";
 import { SkyMaterial } from "@babylonjs/materials/sky";
 
@@ -123,6 +125,17 @@ export function setupRealism(scene: Scene, camera: Camera, engineKind: "webgpu" 
   shadows.bias = 0.004;
   shadows.normalBias = 0.02;
   shadows.darkness = 0.15;
+  // Each cascade draws only its own casters (shadow-culling.ts); without this every caster is drawn into
+  // every cascade. The two nearest cascades keep small casters; the farther ones skip them.
+  const planes = [0, 1, 2, 3, 4, 5].map(() => new Plane(0, 0, 0, 0));
+  const sides = planes.slice(2); // left, right, top, bottom (Frustum.GetPlanesToRef order)
+  const perCascade: AbstractMesh[][] = [];
+  shadows.getShadowMap()!.getCustomRenderList = (layer, list, length) => {
+    const m = shadows.getCascadeTransformMatrix(layer);
+    if (!m || !list) return null;
+    Frustum.GetPlanesToRef(m, planes);
+    return castersInCascade(sides, list as AbstractMesh[], length, layer >= 2 ? SMALL_CASTER : 0, (perCascade[layer] ??= []));
+  };
 
   // Atmospheric haze that matches the horizon.
   scene.fogMode = Scene.FOGMODE_EXP2;
