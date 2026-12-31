@@ -41,6 +41,8 @@ export interface Realism {
   release(meshes: AbstractMesh[]): void;
   /** Time of day: the sun (or moon), sky, haze and exposure. */
   setMood?(mood: Mood): void;
+  /** Light mode, at once: no shadows, ambient occlusion, multisampling, bloom or sharpening. */
+  lighten?(): void;
 }
 
 /** Day, golden hour and Emerald night (after the Bevy client's moods). */
@@ -70,7 +72,7 @@ export interface RealismOptions {
 }
 
 export function setupRealism(scene: Scene, camera: Camera, engineKind: "webgpu" | "webgl", opts: RealismOptions = {}): Realism {
-  const useShadows = opts.shadows ?? true;
+  let useShadows = opts.shadows ?? true;
   const useSsao = opts.ssao ?? true;
   // Off by default: on Babylon 9 the procedural detail map cancelled direct sunlight on every
   // untextured surface (lawns, terrain, plain walls stayed lit by sky only). ?detail turns it back on.
@@ -146,8 +148,9 @@ export function setupRealism(scene: Scene, camera: Camera, engineKind: "webgpu" 
   pipeline.sharpen.edgeAmount = 0.2;
 
   // Screen-space ambient occlusion grounds objects (WebGL2 path; WebGPU uses the same pipeline when available).
+  let ssao: SSAO2RenderingPipeline | null = null;
   if (useSsao) try {
-    const ssao = new SSAO2RenderingPipeline("ssao", scene, { ssaoRatio: 0.5, blurRatio: 1 }, [camera], engineKind === "webgpu");
+    ssao = new SSAO2RenderingPipeline("ssao", scene, { ssaoRatio: 0.5, blurRatio: 1 }, [camera], engineKind === "webgpu");
     ssao.radius = 2.5;
     ssao.totalStrength = 1.1;
     ssao.samples = 16;
@@ -415,6 +418,17 @@ export function setupRealism(scene: Scene, camera: Camera, engineKind: "webgpu" 
     },
     release(meshes) {
       for (const mesh of meshes) shadows.removeShadowCaster(mesh, false);
+    },
+    lighten() {
+      // The same as Light mode's start-up settings, minus the shorter draw distance (that needs a reload).
+      useShadows = false;
+      sun.shadowEnabled = false;
+      shadows.getShadowMap()?.renderList?.splice(0);
+      ssao?.dispose();
+      ssao = null;
+      pipeline.samples = 1;
+      pipeline.bloomEnabled = false;
+      pipeline.sharpenEnabled = false;
     },
     setMood(mood) {
       base ??= {

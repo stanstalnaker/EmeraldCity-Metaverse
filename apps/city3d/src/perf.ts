@@ -3,7 +3,9 @@ import { EngineInstrumentation, Mesh, SceneInstrumentation, type AbstractEngine,
 /**
  * Performance tools for testing on real devices (docs/DEVICE-TESTING.md).
  *
- *  ?quality=low|medium|high  render quality; default chosen from the device (phones get low)
+ *  ?quality=low|medium|high  render quality; default chosen from the device (phones get low).
+ *                            "low" is Light mode in Settings. A choice in Settings is remembered on
+ *                            this device, and a device that stays slow switches itself to Light.
  *  ?perf                     live overlay: fps, frame time, draw calls, triangles, memory, GPU
  *  ?bench                    20-second fly-through on a fixed path, then a results card (copyable JSON)
  */
@@ -19,6 +21,58 @@ export interface QualitySettings {
   /** Pixels drawn per CSS pixel: the most this device should need, and the least to fall back to. */
   pixels: number;
   minPixels: number;
+}
+
+/** The quality picked in Settings on this device, if any. */
+const CHOSEN = "ec-quality";
+/** Set when this device was too slow and switched itself to Light mode. */
+const AUTO_LIGHT = "ec-quality-auto";
+const read = (k: string) => {
+  try {
+    return localStorage.getItem(k);
+  } catch {
+    return null; // private browsing
+  }
+};
+const write = (k: string, v: string | null) => {
+  try {
+    if (v === null) localStorage.removeItem(k);
+    else localStorage.setItem(k, v);
+  } catch {
+    /* private browsing: just don't remember */
+  }
+};
+export const isQuality = (v: string | null | undefined): v is Quality => v === "low" || v === "medium" || v === "high";
+
+/** The quality someone picked in Settings, or null for "choose for this device". */
+export function chosenQuality(): Quality | null {
+  const v = read(CHOSEN);
+  return isQuality(v) ? v : null;
+}
+
+/** Remember a choice from Settings (it replaces any automatic switch to Light). */
+export function chooseInSettings(q: Quality) {
+  write(CHOSEN, q);
+  write(AUTO_LIGHT, null);
+}
+
+/** This device stayed slow even at its lowest sharpness: use Light mode from now on. */
+export function rememberAutoLight() {
+  write(AUTO_LIGHT, "low");
+}
+
+/** What this device should start with when the address doesn't say: Settings, then an earlier automatic switch. */
+export function savedQuality(): Quality | null {
+  return chosenQuality() ?? (read(AUTO_LIGHT) === "low" ? "low" : null);
+}
+
+/**
+ * Still slow after softening as far as it goes? `slow` counts the checks in a row (every 4 s) under
+ * `SLOW_FPS` at the lowest sharpness; three in a row (about 12 s) is reason to turn the effects off.
+ */
+export const SLOW_FPS = 22;
+export function stillSlow(slow: number, fps: number, pixels: number, minPixels: number): number {
+  return pixels <= minPixels && fps < SLOW_FPS ? slow + 1 : 0;
 }
 
 export function chooseQuality(param: string | null): QualitySettings {
@@ -56,14 +110,26 @@ export function nextPixels(now: number, fps: number, q: Pick<QualitySettings, "p
 export function keepSharp(engine: AbstractEngine, q: QualitySettings) {
   let pixels = q.pixels;
   let ups = 0;
+  let slow = 0;
   const set = () => engine.setHardwareScalingLevel(1 / pixels);
   set();
   return {
-    /** Start adapting (once the world has loaded; loading stutters say nothing about the device). */
-    start() {
+    /**
+     * Start adapting (once the world has loaded; loading stutters say nothing about the device).
+     * `onStillSlow` runs once if frames stay slow at the lowest sharpness.
+     */
+    start(onStillSlow?: () => void) {
       setInterval(() => {
         const fps = engine.getFps();
         if (document.hidden || !Number.isFinite(fps) || fps <= 0) return;
+        if (onStillSlow) {
+          slow = stillSlow(slow, fps, pixels, q.minPixels);
+          if (slow >= 3) {
+            const run = onStillSlow;
+            onStillSlow = undefined;
+            run();
+          }
+        }
         const next = nextPixels(pixels, fps, q);
         if (next === pixels) return;
         // Don't bounce: after settling lower, only try sharper again a few times.

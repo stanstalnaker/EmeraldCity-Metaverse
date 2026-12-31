@@ -4,6 +4,7 @@
  * outside, and never steal keys from walking.
  */
 import { escapeHtml } from "./html";
+import { chooseInSettings, isQuality, savedQuality } from "./perf";
 import { listPlaces } from "./places";
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -92,13 +93,17 @@ export function setupUi(o: {
   search.oninput = () => filter(search.value);
 
   // Settings: quality is a reload (it sizes buffers and shadow maps up front).
+  // The choice is remembered on this device (perf.ts); the address can still override it.
   const params = new URLSearchParams(location.search);
-  const current = params.get("quality") ?? "auto";
+  const current = params.get("quality") ?? savedQuality() ?? "auto";
   document.querySelectorAll<HTMLButtonElement>("#quality-seg button").forEach((b) => {
     b.classList.toggle("on", b.dataset.q === current);
     b.onclick = () => {
-      params.set("quality", b.dataset.q!);
-      location.search = params.toString();
+      if (isQuality(b.dataset.q)) chooseInSettings(b.dataset.q);
+      if (!params.has("quality")) return location.reload();
+      params.delete("quality");
+      const qs = params.toString();
+      location.replace(location.pathname + (qs ? `?${qs}` : "") + location.hash);
     };
   });
   const signout = $<HTMLAnchorElement>("signout");
