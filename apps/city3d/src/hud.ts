@@ -99,8 +99,7 @@ export function setupHud(o: { camera: UniversalCamera; assetBase: string; onTele
 
   // Screen panel
   $("screen-close").onclick = closePanel;
-  // A click beside the panel closes it. Never `onclick` returning a value here: `false` cancels the click, and
-  // with it every link in the panel.
+  // Beside the panel. Not `onclick = … && …`: a handler that returns false cancels the click, and with it every link in the panel.
   $("screen").addEventListener("click", (e) => {
     if (e.target === $("screen")) closePanel();
   });

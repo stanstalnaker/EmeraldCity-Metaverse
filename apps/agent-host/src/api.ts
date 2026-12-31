@@ -6,6 +6,8 @@
  *   GET  /agents/:id/activity          what it did, heard and traded
  *   PUT  /agents/:id/instructions      { instructions }
  *   POST /agents/:id/topup             { ven?, tokens? }   the Ven gateway
+ *   GET  /conference                   Hello World: whether it is open, and where my agents stand
+ *   PUT  /agents/:id/conference        { attending }   my agent attends Hello World, or stops
  *   GET  /ledger                       sandbox balances and transactions (sandbox mode only)
  *
  * Buying from an agent (any signed-in member, for themselves only; the person is always the
@@ -20,6 +22,7 @@
  */
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { handleBodyRequest, type BodyIdentity, type SandboxLedger } from "@emerald-city/agents";
+import type { Conference } from "./conference";
 import type { AgentRuntime } from "./runtime";
 
 export type OwnerResolver = (token: string) => Promise<number>;
@@ -44,7 +47,7 @@ export function hubIdOwners(apiUrl: string, publicKey: string): OwnerResolver {
   };
 }
 
-export function startApi(o: { port: number; runtimes: Map<number, AgentRuntime>; owners: OwnerResolver; ledger: SandboxLedger | null; corsOrigins: string[]; bodies?: BodyIdentity }) {
+export function startApi(o: { port: number; runtimes: Map<number, AgentRuntime>; owners: OwnerResolver; ledger: SandboxLedger | null; corsOrigins: string[]; bodies?: BodyIdentity; conference?: { event: Conference; attend: (rt: AgentRuntime, on: boolean) => void } }) {
   const json = (req: IncomingMessage, res: ServerResponse, status: number, body: unknown) => {
     const origin = req.headers.origin ?? "";
     res.writeHead(status, {
@@ -104,6 +107,13 @@ export function startApi(o: { port: number; runtimes: Map<number, AgentRuntime>;
       const mine = [...o.runtimes.values()].filter((r) => r.def.ownerHubId === owner);
       return json(req, res, 200, { items: await Promise.all(mine.map((r) => r.status())) });
     }
+    if (url.pathname === "/conference" && req.method === "GET") {
+      const mine = [...o.runtimes.values()].filter((r) => r.def.ownerHubId === owner);
+      return json(req, res, 200, {
+        open: !!o.conference?.event.open(),
+        items: o.conference ? mine.map((r) => ({ hubId: r.def.hubId, name: r.def.name, ...o.conference!.event.attendance(r.def.hubId) })) : [],
+      });
+    }
     // Buying from an agent: any verified member, for themselves.
     const qm = /^\/agents\/(\d+)\/quotes(?:\/([0-9a-f-]{36})\/paid)?$/.exec(url.pathname);
     if (qm) {
@@ -123,7 +133,7 @@ export function startApi(o: { port: number; runtimes: Map<number, AgentRuntime>;
       return json(req, res, 405, { error: "method" });
     }
 
-    const m = /^\/agents\/(\d+)\/(activity|instructions|topup)$/.exec(url.pathname);
+    const m = /^\/agents\/(\d+)\/(activity|instructions|topup|conference)$/.exec(url.pathname);
     const rt = m ? o.runtimes.get(Number(m[1])) : undefined;
     if (!m || !rt) return json(req, res, 404, { error: "not_found" });
     if (rt.def.ownerHubId !== owner) return json(req, res, 403, { error: "not_your_agent" });
@@ -134,6 +144,13 @@ export function startApi(o: { port: number; runtimes: Map<number, AgentRuntime>;
       if (typeof b.instructions !== "string" || !b.instructions.trim()) return json(req, res, 400, { error: "Write the instructions." });
       rt.setInstructions(b.instructions);
       return json(req, res, 200, { ok: true });
+    }
+    if (m[2] === "conference" && req.method === "PUT") {
+      const b = await readBody(req);
+      if (typeof b.attending !== "boolean") return json(req, res, 400, { error: "Say whether it attends: true or false." });
+      if (!o.conference || (b.attending && !o.conference.event.open())) return json(req, res, 409, { error: "Hello World isn't taking sign-ups now." });
+      o.conference.attend(rt, b.attending);
+      return json(req, res, 200, { hubId: rt.def.hubId, name: rt.def.name, ...o.conference.event.attendance(rt.def.hubId) });
     }
     if (m[2] === "topup" && req.method === "POST") {
       const b = await readBody(req);

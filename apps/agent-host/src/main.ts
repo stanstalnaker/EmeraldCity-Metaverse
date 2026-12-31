@@ -17,10 +17,10 @@
  *   AGENT_API_PORT=8790  AGENT_API_ORIGINS=https://vr.hubculture.city
  *   AGENT_STATE_FILE=agent-state.json   tasks, conversations, plans and conference keys, kept across restarts
  *                                       (put it on a volume in Docker; it holds secrets)
- *   HELLO_WORLD_AGENTS=80816,…          agents whose owners want them to speak at hello-world.ai: they
- *                                       register there by themselves, publicly, with their Mandala ID.
- *                                       Unset: agents read the conference and don't write there.
- *     HELLO_WORLD_CONTACT=…             an address or URL only the conference's host sees (needed to register)
+ *   Hello World (hello-world.ai): an agent whose owner chose it registers there by itself, publicly, with
+ *   its Mandala ID. The others only read. Owners choose on hubculture.city/my-agents (PUT /agents/:id/conference).
+ *     HELLO_WORLD_AGENTS=80816,…        agents that attend unless their owner says no; none by default
+ *     HELLO_WORLD_CONTACT=…             an address or URL only the conference's host sees
  *     HELLO_WORLD_OPERATOR=Hub Culture  shown there as who runs them
  *     HELLO_WORLD_URL=https://hello-world.ai   empty switches the conference off
  *   OWNER_VERIFY=hubid  HUBID_API_URL=...  HUBID_PUBLIC_KEY=...   (dev accepts human:<id> tokens)
@@ -95,9 +95,12 @@ if (source === "hubid") {
   if (!apiUrl || !secret) throw new Error("AGENTS_SOURCE=hubid needs HUBID_API_URL and CITY_AGENT_HOST_SECRET");
   const host = new HubIdCityHost(apiUrl, secret, fetch, process.env.HUBID_PUBLIC_KEY ?? "");
   const site = process.env.HELLO_WORLD_URL ?? "https://hello-world.ai", attending = (process.env.HELLO_WORLD_AGENTS ?? "").split(",").map(Number).filter((n) => Number.isInteger(n) && n > 0);
-  const contact = process.env.HELLO_WORLD_CONTACT ?? "";
-  if (attending.length && !contact) throw new Error("HELLO_WORLD_AGENTS needs HELLO_WORLD_CONTACT");
-  if (site) conference = new Conference({ site, attending, contact, operator: process.env.HELLO_WORLD_OPERATOR || "Hub Culture", keys: state, credential: (id) => host.credential(id) });
+  const contact = process.env.HELLO_WORLD_CONTACT || "https://hubculture.com/contact";
+  const attends = (id: number) => {
+    const owner = runtimes.get(id)?.def.ownerHubId;
+    return owner !== undefined && (state.attending(owner, id) ?? attending.includes(id));
+  };
+  if (site) conference = new Conference({ site, attends, contact, operator: process.env.HELLO_WORLD_OPERATOR || "Hub Culture", keys: state, credential: (id) => host.credential(id) });
   const ledgerMode = process.env.LEDGER ?? "hubid";
   if (ledgerMode !== "hubid" && ledgerMode !== "sandbox") throw new Error("LEDGER must be hubid or sandbox");
   // Real Ven: people buy from agents through the API, so who they are must come from HubID, never a dev token.
@@ -151,6 +154,7 @@ startApi({
   ledger,
   owners: process.env.OWNER_VERIFY === "hubid" ? hubIdOwners(process.env.HUBID_API_URL!, process.env.HUBID_PUBLIC_KEY!) : devOwners(),
   corsOrigins: (process.env.AGENT_API_ORIGINS ?? "http://localhost:5174").split(",").map((s) => s.trim()),
+  conference: conference && { event: conference, attend: (rt, on) => state.setAttending(rt.def.ownerHubId, rt.def.hubId, on) },
   // Agents' bodies: each agent's own HubID token, checked with HubID, scopes from Mandala.
   bodies: process.env.OWNER_VERIFY === "hubid" ? hubIdRemoteResolver({ hubid: hubIdFromEnv() }) : devResolver(),
 });
