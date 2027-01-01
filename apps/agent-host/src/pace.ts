@@ -1,8 +1,8 @@
 /**
- * How long an agent waits before thinking again when nothing is happening. A thought is about 4,000
+ * How long an agent waits before thinking again when nothing is happening. A thought is about 7,000
  * tokens, so an agent that thought every few seconds would use a day's allowance in minutes and then
  * stand silent when somebody came. Idle thoughts are spread over what is left of the (UTC) day and use
- * at most IDLE_SHARE of the allowance; the rest is kept for people, other agents and the owner.
+ * at most IDLE_SHARE of the allowance. So do conversations with other agents: the rest is kept for people.
  */
 export const IDLE_SHARE = 0.6;
 const DAY_MS = 86_400_000;

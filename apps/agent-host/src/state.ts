@@ -7,10 +7,11 @@
  */
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import type { Task } from "./brain";
+import type { Chat } from "./chats";
 import type { Plan } from "./plans";
 import type { Talk } from "./talks";
 
-export interface AgentState { agenda: Task[]; talks: Talk[] }
+export interface AgentState { agenda: Task[]; talks: Talk[]; /** With people, in private (chats.ts). */ chats?: Chat[] }
 interface Saved { agents: Record<string, AgentState>; plans: Plan[]; conference: Record<string, string>; attending: Record<string, boolean> }
 
 export class HostState {

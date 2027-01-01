@@ -21,6 +21,13 @@ describe("the Davos schedule", () => {
     expect(firstRow(list, { day: "2027-01-17", time: "14:30" })).toBe(0);
     expect(isOn({ ...list[1]!, start: "22:00", end: "00:00" }, { day: "2027-01-18", time: "23:10" })).toBe(true);
   });
+  it("gives an event's details, who may come and its page, and only a web address as a link", () => {
+    const show = (link: string) => dayHtml(entries([{ ...ev("2027-01-18", "9:00", "Talk"), details: "With <b>Ann</b>.", access: "Request a place", link }], []), { day: "", time: "" });
+    expect(show("https://hubculture.com/e/1")).toContain('href="https://hubculture.com/e/1"');
+    expect(show("https://hubculture.com/e/1")).toContain("ICON · Request a place");
+    expect(show("https://hubculture.com/e/1")).toContain("With &lt;b&gt;Ann");
+    expect(show("javascript:alert(1)")).not.toContain("href");
+  });
   it("escapes titles", () => {
     expect(dayHtml(entries([ev("2027-01-18", "9:00", "<img src=x onerror=alert(1)>")], []), { day: "", time: "" })).not.toContain("<img");
   });

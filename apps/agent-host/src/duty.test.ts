@@ -151,7 +151,7 @@ it("says it is resting when it can't think, and tells its owner why", async () =
     ana.send({ t: "request", to: 57, id: "a1", body: { text: "hello" } });
     stan.send({ t: "request", to: 57, id: "s1", body: { text: "how are you" } });
     await until("both told", () => !!reply(ana, "a1") && !!reply(stan, "s1"));
-    expect(reply(ana, "a1")).toBe("I'm resting just now, so I can't answer. Please try me again later.");
+    expect(reply(ana, "a1")).toBe("I've used up my thinking for today, so I'm resting until midnight UTC. Zeke is awake and can help you now.");
     expect(reply(stan, "s1")).toMatch(/^I've stopped for now, so I can't answer\. Used today's thinking limit/);
     ana.send({ t: "say", room: ROOM, text: "hi Kai" });
     await until("said aloud", () => ana.inbox.some((m) => m.t === "said" && /I'm resting/.test(m.text)));

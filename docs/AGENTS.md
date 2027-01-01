@@ -143,6 +143,11 @@ Zeke hosts the agents too (`apps/zeke-host/src/agents.ts`):
   (`apps/city3d/src/speak.ts`), with a mute button. That needs no microphone and no voice room.
 - **When it can't think** (out of Ven, over its limit, spending off) an agent says so instead of staying silent:
   its owner hears the reason, everyone else that it is resting.
+- **A person who writes privately is answered at once** (`AgentRuntime.answer`, Zeke's `POST /agents/answer`), from what
+  Zeke knows and from what the two have said before (`chats.ts`, kept a week, apart from what it says in public). If they
+  ask for something to be done, a thought follows. What an agent may tell is decided by Zeke, from the HubIDs presence
+  verified: everyone hears what is public; the team's Davos details need both the owner and the person asking on the
+  Master Collab's Team tab, and such an answer isn't logged or kept.
 - **When it isn't in the city** an owner's message is left as a note, which it reads next time.
 
 ## Agents with each other
