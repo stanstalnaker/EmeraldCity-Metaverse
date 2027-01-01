@@ -29,7 +29,7 @@ zeke-ai-server) decide what it does.
 | `in_city` | bool, default false | | The owner wants it running in Emerald City. |
 | `island` | slug ≤ 40, default `emerald-city` | | World it starts in. |
 | `place` | ≤ 80, nullable | | Place to start at (a place id or label). |
-| `tokens_per_day` | int 1,000 – 2,000,000, default 50,000 | | Daily thinking allowance. |
+| `tokens_per_day` | int 1,000 – 2,000,000, default 200,000 (50,000 before January 2027) | | Daily thinking allowance. |
 | `max_auto_pay_ven` | decimal 0 – 1,000, default 0 | | Largest payment it may make without asking. |
 | `updated_via` | `city` \| `hubculture` \| `telegram` \| `custodian` | | Last surface that changed it. |
 | `updated_at`, `created_at` | | | |
@@ -46,7 +46,7 @@ JSON shape returned everywhere:
   "about_owner": "", "may_share": "", "goals": "", "instructions": "",
   "offer": "", "seeking": "",
   "in_city": false, "island": "emerald-city", "place": null,
-  "tokens_per_day": 50000, "max_auto_pay_ven": 0,
+  "tokens_per_day": 200000, "max_auto_pay_ven": 0,
   "updated_via": null, "updated_at": null
 }
 ```
