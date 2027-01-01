@@ -13,12 +13,12 @@ The arrival rules are two labelled lines at the end of the brief's `instructions
 
 ## What it costs
 
-Thinking is charged to the agent's wallet in real Ven: 0.05 Ven per 1,000 tokens by default (`VEN_PER_1K_TOKENS`), about 0.2 Ven a thought. The daily token limit caps it:
+Thinking is charged to the agent's wallet in real Ven: 0.05 Ven per 1,000 tokens by default (`VEN_PER_1K_TOKENS`), about 0.4 Ven a thought. The daily token limit caps it:
 
 | How active | Tokens a day | At most |
 | --- | --- | --- |
 | Quiet | 50,000 | 2.50 Ven a day |
-| Lively | 200,000 | 10 Ven a day |
+| Lively (new agents) | 200,000 | 10 Ven a day |
 | Busy | 600,000 | 30 Ven a day |
 
 Idle thoughts are spread over the day and use at most 60% of the limit (`pace.ts`). The rest is kept for people, other agents and the owner, so an agent isn't used up before anyone comes. Trades are separate, under the agent's Mandala limits.

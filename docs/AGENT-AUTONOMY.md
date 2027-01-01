@@ -68,8 +68,8 @@ A thought (`POST /agents/decide`) reads about 7,000 tokens, a direct answer to a
 
 | `tokens_per_day` | At most, at 0.05 Ven per 1,000 | Own thoughts | Answers to people |
 |---|---|---|---|
-| 50,000 (HubID's default) | 2.50 Ven | 4 | 4 |
-| 200,000 | 10 Ven | 17 | 17 |
+| 50,000 | 2.50 Ven | 4 | 4 |
+| 200,000 (HubID's default for new agents) | 10 Ven | 17 | 17 |
 | 600,000 | 30 Ven | 51 | 53 |
 
 Each decision's tokens accrue a cost (`VEN_PER_1K_TOKENS`). It is charged with `POST /mandala/thinking`
