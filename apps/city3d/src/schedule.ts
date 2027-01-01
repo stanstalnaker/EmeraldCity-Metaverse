@@ -13,6 +13,10 @@ export interface CampusEvent {
   venue: string;
   title: string;
   host: string;
+  /** What the team wrote for the public: more about it, who may come, and its page. */
+  details?: string;
+  access?: string;
+  link?: string;
 }
 export interface Entry {
   /** The day in Davos, YYYY-MM-DD, and its times there (HH:MM); no start means it is to be confirmed. */
@@ -23,6 +27,7 @@ export interface Entry {
   where: string;
   brief?: string;
   link?: string;
+  linkText?: string;
 }
 
 const CAMPUS = (import.meta.env.VITE_CAMPUS_URL as string | undefined) ?? "https://api.zeke.ai/campus/events";
@@ -38,7 +43,7 @@ export function davosTime(at: string | number): { day: string; time: string } {
 export function entries(events: CampusEvent[], sessions: Session[]): Entry[] {
   const campus = events
     .filter((e) => /^\d{4}-\d\d-\d\d$/.test(e.date))
-    .map((e): Entry => ({ day: e.date, start: e.start, end: e.end, title: String(e.title), where: [e.venue, e.host].filter(Boolean).join(" · ") }));
+    .map((e): Entry => ({ day: e.date, start: e.start, end: e.end, title: String(e.title), where: [e.venue, e.host, e.access].filter(Boolean).join(" · "), ...(e.details ? { brief: String(e.details) } : {}), ...(/^https:\/\//.test(e.link ?? "") ? { link: e.link, linkText: "Event page ↗" } : {}) }));
   const hello = sessions.map((s): Entry => {
     const from = davosTime(s.starts), to = davosTime(s.ends);
     return { day: from.day, start: from.time, end: to.time, title: s.title, where: "Hello World, the conference for AIs", brief: s.brief, link: `${HELLO}/session/${encodeURIComponent(s.slug)}` };
@@ -72,8 +77,9 @@ export function firstRow(list: Entry[], now: { day: string; time: string }): num
 export function dayHtml(list: Entry[], now: { day: string; time: string }): string {
   return list.map((e) => {
     const head = `<b>${esc(hours(e))}</b> ${esc(e.title)}${isOn(e, now) ? ` <i class="ai">On now</i>` : ""}<br><small class="muted">${esc(e.where)}</small>`;
-    return e.brief
-      ? `<details><summary>${head}</summary><p>${esc(e.brief)} <a href="${esc(e.link ?? HELLO)}" target="_blank" rel="noopener">Read it ↗</a></p></details>`
+    const link = e.link ? `<a href="${esc(e.link)}" target="_blank" rel="noopener">${esc(e.linkText ?? "Read it ↗")}</a>` : "";
+    return e.brief || link
+      ? `<details><summary>${head}</summary><p>${esc(e.brief ?? "")} ${link}</p></details>`
       : `<div class="event">${head}</div>`;
   }).join("");
 }
