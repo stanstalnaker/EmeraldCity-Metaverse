@@ -10,6 +10,7 @@ import type { ConferenceView } from "./conference";
 import type { PlanView } from "./plans";
 import type { TalkView } from "./talks";
 import { travelMode, type Trade, type TravelMode, type TravelRequest } from "@emerald-city/agents";
+import type { ChatLine } from "./chats";
 
 export interface Perception {
   now: string;
@@ -46,7 +47,9 @@ export interface Perception {
   /** The place its owner posted it to, if any. */
   post?: string | null;
   /** Chat lines and requests since the last decision. */
-  heard: { from: string; fromHubId: number; text: string; at: string; direct: boolean; fromOwner?: boolean; kind?: "human" | "agent" }[];
+  heard: { from: string; fromHubId: number; text: string; at: string; direct: boolean; fromOwner?: boolean; kind?: "human" | "agent"; /** What it has already answered them: only the deed is left to do. */ answered?: string }[];
+  /** What it and people have said to each other out loud lately. Private messages are never here. */
+  chats?: { with: { hubId: number; name: string }; lines: ChatLine[] }[];
   trades: Pick<Trade, "id" | "seller" | "buyer" | "item" | "priceVen" | "status" | "turn">[];
   /** Real Ven (hubid) or play money (sandbox). In hubid mode, HubID's allowance and no-ask amount. */
   wallet: { ven: number; mode: "sandbox" | "hubid"; spentToday?: number; dailyLimit?: number | null; noAskUpTo?: number };
@@ -132,8 +135,39 @@ export interface Decision {
   note?: string;
 }
 
+/** A person wrote to the agent privately. Who they are comes from presence, which checked it with HubID. */
+export interface Question {
+  agent: { hubId: number; name: string };
+  owner: { hubId: number; name: string; about: string; mayShare: string };
+  asker: { hubId: number; name: string };
+  text: string;
+  /** Their conversation before this message, oldest first. */
+  chat: ChatLine[];
+  where: string;
+  now: string;
+  persona: string;
+  instructions: string;
+  goals: string;
+  offer: string;
+  seeking: string;
+  memory: { text: string }[];
+}
+
+export interface Answer {
+  text: string;
+  /** They asked for something to be done: think about it next. */
+  act: boolean;
+  /** Something its owner should know, or "". */
+  tellOwner: string;
+  /** It holds team details this person may hear: not for the log, the saved conversation or anybody else. */
+  teamOnly: boolean;
+  tokens: number;
+}
+
 export interface Brain {
   decide(p: Perception): Promise<Decision>;
+  /** Answers a private message from what Zeke knows. null when it can't: the message then waits for a thought. */
+  answer?(q: Question): Promise<Answer | null>;
 }
 
 const ACTIONS = new Set(["go", "come", "plan", "done", "travel", "say", "ask", "offer", "counter", "accept", "decline", "wait", "report", "remember", "lead", "sell", "propose_property", "post_board", "reply_board", "propose_plan", "answer_plan", "plan_done", "post_event"]);
@@ -217,6 +251,19 @@ export class ZekeBrain implements Brain {
     if (!r.ok) throw new Error(`Zeke decide failed: ${r.status}`);
     const body = (await r.json()) as { actions?: unknown; usage?: { tokens?: number }; note?: string };
     return { actions: cleanActions(body.actions), tokens: Math.max(0, Number(body.usage?.tokens) || 0), note: typeof body.note === "string" ? body.note.slice(0, 300) : undefined };
+  }
+
+  async answer(q: Question): Promise<Answer | null> {
+    const r = await this.fetchImpl(`${this.baseUrl.replace(/\/$/, "")}/agents/answer`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${this.token}` },
+      body: JSON.stringify({ question: q }),
+      signal: AbortSignal.timeout(40_000),
+    });
+    if (!r.ok) return null; // a Zeke that can't do this yet
+    const b = (await r.json()) as { text?: unknown; act?: unknown; tellOwner?: unknown; teamOnly?: unknown; usage?: { tokens?: number } };
+    if (typeof b.text !== "string" || !b.text.trim()) return null;
+    return { text: b.text.trim().slice(0, 1500), act: b.act === true, tellOwner: typeof b.tellOwner === "string" ? b.tellOwner.slice(0, 1000) : "", teamOnly: b.teamOnly !== false, tokens: Math.max(0, Number(b.usage?.tokens) || 0) };
   }
 }
 

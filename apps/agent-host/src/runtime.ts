@@ -15,7 +15,8 @@ import type { Actor, AgentReplyBody, AgentRequestBody } from "@emerald-city/core
 import type { Atlas, WorldInfo } from "./atlas";
 import type { Action, Brain, Perception, Task } from "./brain";
 import type { Greeters } from "./greeters";
-import { idleWaitMs } from "./pace";
+import { Chats } from "./chats";
+import { IDLE_SHARE, idleWaitMs } from "./pace";
 import { CityHostError, type Approval, type Received, type SpendHost } from "./hubid";
 import { BOARD_LIMITS, BOARD_TOPICS, type Board } from "./board";
 import type { Conference } from "./conference";
@@ -180,6 +181,11 @@ const TICK_MS = 200;
 /** How long somebody who writes to it privately waits for the answer. Shorter than the city's own wait (direct.ts). */
 const ANSWER_WITHIN_MS = 45_000;
 const ARRIVE_RADIUS = 6;
+/** How long it may go on with something a person asked for, out of what is kept for people. */
+const FOR_PEOPLE_MS = 10 * 60_000;
+const SAVING_MS = 10 * 60_000;
+/** Words said out loud are remembered this long. */
+const ALOUD_MS = 6 * 3_600_000;
 
 export class AgentRuntime {
   readonly agent: CityAgent;
@@ -201,6 +207,15 @@ export class AgentRuntime {
   agenda: Task[] = [];
   /** What it and other agents said to each other. */
   readonly talks: Talks;
+  /** What it and each person said: in private (kept across restarts), and out loud. */
+  private readonly chats: Chats;
+  private readonly aloud: Chats;
+  /** People it is answering now, one message at a time each. */
+  private replying = new Map<number, Promise<unknown>>();
+  /** People who spoke to it out loud, in the thought it is acting on now. */
+  private facing: { hubId: number; name: string }[] = [];
+  /** Until then it may use what is kept for people: it is doing something for one. */
+  private forPeople = 0;
   /** Agents who wrote to it privately and haven't been answered. */
   private owed = new Map<number, string>();
   private taskSeq = 0;
@@ -208,6 +223,8 @@ export class AgentRuntime {
   private heard: Perception["heard"] = [];
   /** People who wrote to it privately and wait for its answer, first come first served. */
   private asking: Asker[] = [];
+  /** It has stopped thinking for itself today, to have some left when somebody comes. */
+  private saving = false;
   /** How many times running it failed to think. */
   private stumbles = 0;
   /** When it last said out loud that it is resting. */
@@ -271,6 +288,8 @@ export class AgentRuntime {
     this.agenda = kept?.agenda ?? [];
     this.taskSeq = Math.max(0, ...this.agenda.map((t) => Number(t.id.slice(1)) || 0));
     this.talks = new Talks(this.now, kept?.talks, () => this.saveState());
+    this.chats = new Chats(this.now, kept?.chats, () => this.saveState());
+    this.aloud = new Chats(this.now);
     this.agent = new CityAgent({ presenceUrl: deps.presenceUrl, token: def.token });
     this.desk = new TradeDesk(def.hubId, deps.ledger, (payer, amount, trade) => this.guardPayment(payer, amount, trade));
     this.island = def.island;
@@ -305,6 +324,7 @@ export class AgentRuntime {
       if (room !== this.room || !who || who.hubId === this.def.hubId) return;
       const direct = text.toLowerCase().includes(this.def.name.toLowerCase().split(" ")[0]!);
       this.hear(who.displayName, who.hubId, text, direct, false, who.kind);
+      if (direct && who.kind === "human") this.aloud.add(who.hubId, who.displayName, "them", text);
       // Two agents must not talk each other into the night.
       if (direct && (!this.isPeer(who) || this.talks.heard(who.hubId, who.displayName, text))) this.soon();
       // Spoken to while it can't think: say so, now and then, rather than stand there silent.
@@ -506,30 +526,20 @@ export class AgentRuntime {
   private async think() {
     this.thinking = true;
     try {
-      const day = new Date(this.now()).toISOString().slice(0, 10);
-      if (day !== this.tokenDay) (this.tokenDay = day), (this.tokensToday = 0), (this.extraTokens = 0), (this.restedWith = null);
-      if (this.tokensToday >= this.def.tokensPerDay + this.extraTokens) await this.buyThinking();
-      const allowance = this.def.tokensPerDay + this.extraTokens;
-      const minVen = (this.def.venPer1kTokens * 4000) / 1000; // room for a typical decision
-      if (this.tokensToday >= allowance) return this.pause(`Used today's thinking limit (${allowance} tokens). It starts again at midnight UTC. ${this.hub ? "Send me Ven to keep me thinking today" : "Top me up"}, or raise the limit on ${MY_AGENTS}.`);
-      const hub = this.hub;
-      let ven: number;
-      if (hub) {
-        // Real Ven: settle thinking that is due first, then check the wallet HubID reports.
-        const blocked = await this.flushThinking(false);
-        if (blocked) return this.pause(blocked);
-        const w = await hub.wallet(this.def.hubId);
-        ven = w.balance;
-        if (ven < minVen) return this.pause(PAUSE.outOfVen);
-        if (w.daily_limit !== null && w.spent_today >= w.daily_limit) return this.pause(PAUSE.allowance);
-        // Thinking is paid in Ven, so an agent that may not spend doesn't think either.
-        if (!w.spending_on) return this.pause(PAUSE.spendingOff);
-      } else {
-        ven = await this.deps.ledger.balance(this.def.hubId);
-        if (ven < minVen) return this.pause(`Wallet is at ${ven.toFixed(2)} Ven. Top up through the Ven gateway to keep going.`);
+      const able = await this.able();
+      if (!able) return;
+      const { ven, allowance } = able;
+      // What is left after IDLE_SHARE is for people: other agents and its own errands wait for tomorrow.
+      // (Not once somebody has paid for more today: that was to see it go on.)
+      if (this.wantedByPeople()) this.forPeople = this.now() + FOR_PEOPLE_MS;
+      if (!this.extraTokens && this.now() > this.forPeople && this.tokensToday >= allowance * IDLE_SHARE) {
+        if (!this.saving) this.log("decided", "Keeping the rest of today's thinking for people");
+        this.saving = true;
+        this.due = false;
+        this.nextDecision = this.now() + SAVING_MS;
+        return;
       }
-      if (this.paused) this.log("decided", "Resumed");
-      this.paused = null;
+      this.saving = false;
 
       const seen = await this.perceive(ven);
       if (!this.due) this.followUps = 0; // an idle thought starts afresh
@@ -553,21 +563,8 @@ export class AgentRuntime {
       });
       let after: string | null = null;
       if (d.tokens > 0) {
-        this.tokensToday += d.tokens;
         this.perThought = this.perThought * 0.7 + d.tokens * 0.3;
-        const exact = (d.tokens / 1000) * this.def.venPer1kTokens;
-        if (hub) {
-          if (!this.owedVen) this.owedSince = this.now();
-          this.owedVen += exact;
-          this.owedTokens += d.tokens;
-          after = await this.flushThinking(false);
-        } else {
-          const cost = Math.min(Math.ceil(exact * 100) / 100, ven);
-          if (cost > 0) {
-            const paid = await this.deps.ledger.transfer(this.def.hubId, this.deps.zekeTreasury, cost, `thinking: ${d.tokens} tokens`).then(() => true, () => false);
-            if (paid) this.stats.spentThinking += cost;
-          }
-        }
+        after = await this.charge(d.tokens, ven);
       }
       if (d.note) this.log("decided", d.note);
       // Rest until something happens, or until the next idle thought is due. A `soon()` meanwhile stands.
@@ -577,6 +574,7 @@ export class AgentRuntime {
       if (d.actions.some((a) => a.do !== "wait")) this.lastBusy = this.now();
       this.stumbles = 0;
       this.answering = asking;
+      this.facing = heard.filter((h) => h.direct && h.kind === "human" && !h.answered && !asking.some((q) => q.from === h.fromHubId)).map((h) => ({ hubId: h.fromHubId, name: h.from }));
       this.owing = owed;
       for (const a of d.actions) await this.act(a);
       // Whoever got no words: its owner's order is being carried out, others hear from it later.
@@ -594,6 +592,93 @@ export class AgentRuntime {
     }
   }
 
+  /** Whether it can think now (its limits, its wallet). If not, it pauses, and says why. */
+  private async able(): Promise<{ ven: number; allowance: number } | void> {
+    const day = new Date(this.now()).toISOString().slice(0, 10);
+    if (day !== this.tokenDay) (this.tokenDay = day), (this.tokensToday = 0), (this.extraTokens = 0), (this.restedWith = null);
+    if (this.tokensToday >= this.def.tokensPerDay + this.extraTokens) await this.buyThinking();
+    const allowance = this.def.tokensPerDay + this.extraTokens;
+    const minVen = (this.def.venPer1kTokens * 4000) / 1000; // room for a typical decision
+    if (this.tokensToday >= allowance) return this.pause(`Used today's thinking limit (${allowance} tokens). It starts again at midnight UTC. ${this.hub ? "Send me Ven to keep me thinking today" : "Top me up"}, or raise the limit on ${MY_AGENTS}.`);
+    const hub = this.hub;
+    let ven: number;
+    if (hub) {
+      // Real Ven: settle thinking that is due first, then check the wallet HubID reports.
+      const blocked = await this.flushThinking(false);
+      if (blocked) return this.pause(blocked);
+      const w = await hub.wallet(this.def.hubId);
+      ven = w.balance;
+      if (ven < minVen) return this.pause(PAUSE.outOfVen);
+      if (w.daily_limit !== null && w.spent_today >= w.daily_limit) return this.pause(PAUSE.allowance);
+      // Thinking is paid in Ven, so an agent that may not spend doesn't think either.
+      if (!w.spending_on) return this.pause(PAUSE.spendingOff);
+    } else {
+      ven = await this.deps.ledger.balance(this.def.hubId);
+      if (ven < minVen) return this.pause(`Wallet is at ${ven.toFixed(2)} Ven. Top up through the Ven gateway to keep going.`);
+    }
+    if (this.paused) this.log("decided", "Resumed");
+    this.paused = null;
+    return { ven, allowance };
+  }
+
+  /** Its owner pays for these tokens. Returns why it must stop, if the payment was refused. */
+  private async charge(tokens: number, ven: number): Promise<string | null> {
+    this.tokensToday += tokens;
+    const exact = (tokens / 1000) * this.def.venPer1kTokens;
+    if (this.hub) {
+      if (!this.owedVen) this.owedSince = this.now();
+      this.owedVen += exact;
+      this.owedTokens += tokens;
+      return this.flushThinking(false);
+    }
+    const cost = Math.min(Math.ceil(exact * 100) / 100, ven);
+    if (cost > 0) {
+      const paid = await this.deps.ledger.transfer(this.def.hubId, this.deps.zekeTreasury, cost, `thinking: ${tokens} tokens`).then(() => true, () => false);
+      if (paid) this.stats.spentThinking += cost;
+    }
+    return null;
+  }
+
+  private wantedByPeople() {
+    return this.asking.length > 0 || this.arrived.some((a) => a.kind === "human") || this.heard.some((h) => h.fromOwner || (h.kind === "human" && h.direct));
+  }
+
+  /**
+   * A person's private message, answered from what Zeke knows and what they said before. null when this brain
+   * can't: the message then waits for a thought, as it would from another agent.
+   */
+  private async answer(from: Actor, text: string): Promise<string | null> {
+    const brain = this.deps.brain, d = this.def, owner = from.hubId === d.ownerHubId;
+    if (!brain.answer) return null;
+    const able = await this.able();
+    if (!able) return this.resting(owner);
+    const a = await brain.answer({
+      agent: { hubId: d.hubId, name: d.name },
+      owner: { hubId: d.ownerHubId, name: d.ownerName ?? "", about: d.aboutOwner ?? "", mayShare: d.mayShare ?? "" },
+      asker: { hubId: from.hubId, name: from.displayName },
+      text, chat: this.chats.with(from.hubId),
+      where: [this.nearName, this.islandName].filter(Boolean).join(", "), now: new Date(this.now()).toISOString(),
+      persona: d.persona, instructions: d.instructions, goals: d.goals ?? "", offer: d.offer ?? "", seeking: d.seeking ?? "",
+      memory: owner ? this.memory.slice(0, 15).map((m) => ({ text: m.text })) : [],
+    }).catch(() => null);
+    if (!a) return null;
+    this.lastBusy = this.now();
+    const after = a.tokens > 0 ? await this.charge(a.tokens, able.ven) : null;
+    this.log("heard", `${owner ? "Owner" : from.displayName}: ${text.slice(0, 200)}`);
+    this.log("said", a.teamOnly ? `To ${from.displayName}: (team details, not kept)` : `To ${from.displayName}: ${a.text}`);
+    this.chats.add(from.hubId, from.displayName, "them", text);
+    this.chats.add(from.hubId, from.displayName, "me", a.teamOnly ? "(I told them what they asked, from the team's schedule.)" : a.text);
+    if (!owner) this.spoke.set(from.hubId, { at: this.now(), name: from.displayName, kind: "human" });
+    if (a.tellOwner && !owner) void this.keep("report", a.tellOwner);
+    if (after) this.pause(after);
+    else if (a.act) {
+      if (owner) this.talks.renew(); // it may well be "go on, ask them"
+      this.hear(from.displayName, from.hubId, text, true, owner, "human", a.teamOnly ? "I answered them." : a.text);
+      this.soon();
+    }
+    return a.text;
+  }
+
   /**
    * Resting at today's limit: Ven sent to it since then is meant to wake it, so it buys that much more
    * thinking today. Never more than was sent, so the owner's limit still guards what was there before.
@@ -601,7 +686,7 @@ export class AgentRuntime {
   private async buyThinking() {
     const hub = this.hub, price = this.def.venPer1kTokens;
     if (!hub || price <= 0) return;
-    const { balance } = await hub.wallet(this.def.hubId, this.restedWith === null || this.asking.length > 0);
+    const { balance } = await hub.wallet(this.def.hubId, this.restedWith === null || this.asking.length > 0 || this.replying.size > 0);
     const got = Math.round((balance - (this.restedWith ?? balance)) * 100) / 100;
     if (this.restedWith === null || got < 0) return void (this.restedWith = balance);
     if (got < price * 4) return; // not yet enough for one thought
@@ -761,6 +846,7 @@ export class AgentRuntime {
           const low = a.text.toLowerCase(), named = this.agent.membersOf(this.room).filter((m) => m.hubId !== this.def.hubId && this.isPeer(m) && low.includes(m.displayName.toLowerCase().split(" ")[0]!));
           if (named.some((m) => !this.talks.left(m.hubId))) return this.log("decided", "Not saying more to them for now");
           for (const m of named) this.talks.said(m.hubId, m.displayName, a.text);
+          for (const f of this.facing) this.aloud.add(f.hubId, f.name, "me", a.text);
           this.agent.say(this.room, a.text);
         }
         return this.log("said", a.text);
@@ -994,6 +1080,14 @@ export class AgentRuntime {
       // The answer comes as a message of its own, once it has thought.
       return { text: `${this.def.name} will get back to you.`, data: { pending: true } };
     }
+    if (from.kind === "human") {
+      // One message at a time from each person, so the second is answered knowing the first.
+      const before = this.replying.get(from.hubId), mine = (before ?? Promise.resolve()).then(() => this.answer(from, body.text.slice(0, 2000))).catch(() => null);
+      this.replying.set(from.hubId, mine);
+      const text = await mine;
+      if (this.replying.get(from.hubId) === mine) this.replying.delete(from.hubId);
+      if (text !== null) return { text };
+    }
     this.hear(from.displayName, from.hubId, body.text, true, owner, from.kind);
     this.soon();
     const later: AgentReplyBody = { text: `${this.def.name} will get back to you.`, data: { pending: true } };
@@ -1013,7 +1107,9 @@ export class AgentRuntime {
 
   /** Why it isn't answering: its owner hears the reason, anybody else only that it is resting. */
   private resting(owner: boolean): string {
-    return owner ? `I've stopped for now, so I can't answer. ${this.paused}` : "I'm resting just now, so I can't answer. Please try me again later.";
+    return owner ? `I've stopped for now, so I can't answer. ${this.paused}` : this.tokensToday >= this.def.tokensPerDay + this.extraTokens
+        ? "I've used up my thinking for today, so I'm resting until midnight UTC. Zeke is awake and can help you now."
+        : "I'm resting just now, so I can't answer. Zeke is awake and can help you now.";
   }
 
   /** Its owner, if they are waiting for an answer, hears its report at once. */
@@ -1096,7 +1192,7 @@ export class AgentRuntime {
   }
 
   private saveState() {
-    this.deps.state?.setAgent(this.def.ownerHubId, this.def.hubId, { agenda: this.agenda, talks: this.talks.save() });
+    this.deps.state?.setAgent(this.def.ownerHubId, this.def.hubId, { agenda: this.agenda, talks: this.talks.save(), chats: this.chats.save() });
   }
 
   private async send(to: number, intent: TradeIntent, trade: Trade, text: string) {
@@ -1319,6 +1415,7 @@ export class AgentRuntime {
         .sort((a, b) => (a.distance ?? 1e9) - (b.distance ?? 1e9))
         .slice(0, 20),
       heard: this.heard.slice(-20),
+      ...(this.aloud.view(3, ALOUD_MS).length ? { chats: this.aloud.view(3, ALOUD_MS) } : {}),
       ...(this.talks.view().length ? { talks: this.talks.view() } : {}),
       ...(this.deps.plans?.of(this.def.hubId).length ? { plans: this.deps.plans.of(this.def.hubId) } : {}),
       ...(event ? { conference: event } : {}),
@@ -1426,11 +1523,11 @@ export class AgentRuntime {
     }
   }
 
-  private hear(from: string, fromHubId: number, text: string, direct: boolean, fromOwner = false, kind?: "human" | "agent") {
-    this.heard.push({ from, fromHubId, text: text.slice(0, fromOwner ? 2000 : 600), at: new Date(this.now()).toISOString(), direct, ...(fromOwner ? { fromOwner: true } : {}), ...(kind ? { kind } : {}) });
+  private hear(from: string, fromHubId: number, text: string, direct: boolean, fromOwner = false, kind?: "human" | "agent", answered?: string) {
+    this.heard.push({ from, fromHubId, text: text.slice(0, fromOwner ? 2000 : 600), at: new Date(this.now()).toISOString(), direct, ...(fromOwner ? { fromOwner: true } : {}), ...(kind ? { kind } : {}), ...(answered ? { answered } : {}) });
     if (kind && !fromOwner) this.spoke.set(fromHubId, { at: this.now(), name: from, kind });
     if (this.heard.length > 40) this.heard.shift();
-    this.log("heard", `${fromOwner ? "Owner" : from}: ${text.slice(0, 200)}`);
+    if (!answered) this.log("heard", `${fromOwner ? "Owner" : from}: ${text.slice(0, 200)}`);
   }
 
   /** Something happened: think now. */
